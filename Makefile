@@ -1,0 +1,46 @@
+APP_NAME := Grok Usage Bar
+BIN_NAME := GrokUsageBar
+BUNDLE_ID := com.local.grok-usage-bar
+BUILD_DIR := build
+APP_DIR := $(BUILD_DIR)/GrokUsageBar.app
+MACOS_DIR := $(APP_DIR)/Contents/MacOS
+RES_DIR := $(APP_DIR)/Contents/Resources
+INSTALL_DIR := $(HOME)/Applications
+SDK := $(shell xcrun --show-sdk-path)
+MIN_OS := 12.0
+ARCH := $(shell uname -m)
+SOURCES := $(wildcard Sources/*.swift)
+FRAMEWORKS := -framework AppKit -framework Foundation -framework Security -framework CryptoKit
+
+.PHONY: all app run install uninstall clean
+
+all: app
+
+app: $(APP_DIR)/Contents/MacOS/$(BIN_NAME)
+
+$(APP_DIR)/Contents/MacOS/$(BIN_NAME): $(SOURCES) Resources/Info.plist Resources/AppIcon.icns
+	mkdir -p "$(MACOS_DIR)" "$(RES_DIR)"
+	swiftc -O -sdk "$(SDK)" -target $(ARCH)-apple-macosx$(MIN_OS) \
+		$(FRAMEWORKS) \
+		-o "$(MACOS_DIR)/$(BIN_NAME)" $(SOURCES)
+	cp Resources/Info.plist "$(APP_DIR)/Contents/Info.plist"
+	cp Resources/AppIcon.icns "$(RES_DIR)/AppIcon.icns"
+	cp Resources/refresh-icon.png "$(RES_DIR)/refresh-icon.png"
+	printf 'APPL????' > "$(APP_DIR)/Contents/PkgInfo"
+	@echo "Built $(APP_DIR)"
+
+run: app
+	open "$(APP_DIR)"
+
+install: app
+	mkdir -p "$(INSTALL_DIR)"
+	rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"
+	cp -R "$(APP_DIR)" "$(INSTALL_DIR)/$(APP_NAME).app"
+	@echo "Installed to $(INSTALL_DIR)/$(APP_NAME).app"
+
+uninstall:
+	rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"
+	@echo "Removed $(INSTALL_DIR)/$(APP_NAME).app"
+
+clean:
+	rm -rf "$(BUILD_DIR)"
