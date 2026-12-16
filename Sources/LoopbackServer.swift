@@ -10,7 +10,7 @@ final class LoopbackServer {
     func start() throws -> UInt16 {
         stop()
         fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-        guard fd >= 0 else { throw AppError.oauth("Could not open a local login port.") }
+        guard fd >= 0 else { throw AppError.oauth(L10n.t("error.loginPort")) }
 
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout.size(ofValue: yes)))
@@ -28,7 +28,7 @@ final class LoopbackServer {
         }
         guard bindOK == 0, listen(fd, 1) == 0 else {
             stop()
-            throw AppError.oauth("Could not listen for the login callback.")
+            throw AppError.oauth(L10n.t("error.loginListen"))
         }
 
         var bound = sockaddr_in()
@@ -40,7 +40,7 @@ final class LoopbackServer {
         }
         guard nameOK == 0 else {
             stop()
-            throw AppError.oauth("Could not read the login callback port.")
+            throw AppError.oauth(L10n.t("error.loginCallbackPort"))
         }
         return UInt16(bigEndian: bound.sin_port)
     }
@@ -60,7 +60,7 @@ final class LoopbackServer {
 
         var buffer = [UInt8](repeating: 0, count: 8192)
         let n = read(accepted, &buffer, buffer.count)
-        guard n > 0 else { throw AppError.oauth("Empty login callback.") }
+        guard n > 0 else { throw AppError.oauth(L10n.t("error.loginCallbackEmpty")) }
 
         let raw = String(decoding: buffer.prefix(Int(n)), as: UTF8.self)
         let firstLine = raw.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? raw
@@ -68,15 +68,15 @@ final class LoopbackServer {
         let query = Self.parseQuery(from: path)
 
         let html = """
-        <!doctype html><html><head><meta charset="utf-8"><title>Grok Usage Bar</title>
+        <!doctype html><html><head><meta charset="utf-8"><title>\(L10n.t("login.pageTitle"))</title>
         <style>
         body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
         font:15px -apple-system,BlinkMacSystemFont,sans-serif;background:#111;color:#f5f5f7}
         .card{text-align:center;max-width:360px;padding:28px}
         h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#a1a1a6;line-height:1.45}
         </style></head><body><div class="card">
-        <h1>You're signed in</h1>
-        <p>Close this tab and return to the menu bar.</p>
+        <h1>\(L10n.t("login.pageHeading"))</h1>
+        <p>\(L10n.t("login.pageBody"))</p>
         </div></body></html>
         """
         let response = """

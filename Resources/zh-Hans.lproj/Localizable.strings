@@ -1,0 +1,86 @@
+"menu.signInGrok" = "登录 Grok…";
+"menu.signInGemini" = "登录 Gemini…";
+"menu.signingInGemini" = "正在登录 Gemini…";
+"menu.openGeminiUsage" = "打开 Gemini 用量页";
+"menu.refresh" = "刷新";
+"menu.refreshing" = "正在刷新…";
+"menu.signOutGrok" = "退出 Grok 登录";
+"menu.quit" = "退出";
+"menu.usagePage" = "用量页";
+"menu.quitShort" = "退出";
+"panel.tightest" = "当前最紧";
+"panel.resets" = "%@重置";
+"menu.updated" = "更新于 %@";
+"menu.updatedUnknown" = "尚未更新";
+"menu.grokResets" = "Grok 将于 %@ 重置 · %@";
+"menu.grokResetsUnknown" = "Grok 重置时间 —";
+"menu.unavailable" = "暂不可用";
+"menu.resetSuffix" = "  ·  %@";
+
+"provider.grok" = "Grok";
+"provider.codex" = "ChatGPT / Codex";
+"provider.gemini" = "Gemini";
+"provider.codexPlan" = "套餐 %@";
+
+"status.notSignedIn" = "未登录";
+"status.refreshing" = "正在刷新…";
+"capsule.fallback" = "用量";
+
+"window.weekly" = "每周";
+"window.monthly" = "每月";
+"window.fiveHour" = "5 小时";
+"window.current" = "当前周期";
+"window.secondary" = "次要窗口";
+"window.days" = "%d 天";
+"window.hours" = "%d 小时";
+"window.minutes" = "%d 分钟";
+"window.quota" = "额度";
+
+"time.justNow" = "刚刚";
+"time.secondsAgo" = "%d 秒前";
+"time.minutesAgo" = "%d 分钟前";
+"time.hoursAgo" = "%d 小时前";
+
+"until.minutes" = "%d 分钟后";
+"until.hours" = "%d 小时后";
+"until.hoursMinutes" = "%d 小时 %d 分钟后";
+"until.days" = "%d 天后";
+"until.weeks" = "%d 周后";
+
+"error.notSignedInGrok" = "请先登录以查看 Grok 用量。";
+"error.loginTimeout" = "登录超时，请重试。";
+"error.sessionExpired" = "登录已过期，请重新登录。";
+"error.signInURL" = "无法生成登录链接。";
+"error.loginState" = "登录状态校验失败。";
+"error.loginCode" = "登录未返回授权码。";
+"error.tokenJSON" = "登录接口返回了无效数据。";
+"error.noAccessToken" = "登录成功，但没有拿到访问令牌。";
+"error.noUserID" = "登录成功，但没有拿到用户 ID。";
+"error.loginPort" = "无法打开本地登录端口。";
+"error.loginListen" = "无法监听登录回调。";
+"error.loginCallbackPort" = "无法读取登录回调端口。";
+"error.loginCallbackEmpty" = "登录回调为空。";
+"error.emptyResponse" = "服务器没有返回数据。";
+"error.timeout" = "请求超时。";
+"error.invalidResponse" = "服务器返回无效。";
+"error.noResponse" = "没有收到响应。";
+"error.cliTimeout" = "%@ 超时。";
+"error.billingParse" = "无法解析 Grok 用量数据。";
+"error.billingPercent" = "用量数据里没有百分比。";
+"error.billingHTTP" = "Grok 用量请求失败（HTTP %d）。";
+"error.codexSignIn" = "请先登录 ChatGPT / Codex 以查看用量。";
+"error.codexInit" = "Codex 初始化失败。";
+"error.codexLimits" = "无法读取 Codex 额度。";
+"error.codexEmpty" = "Codex 没有返回额度。";
+"error.codexNoWindows" = "Codex 没有返回用量窗口。";
+"error.codexHTTP" = "Codex 用量请求失败（HTTP %d），请在 ChatGPT 中重新登录。";
+"error.codexParse" = "无法解析 Codex 用量。";
+"error.geminiSignIn" = "请先在浏览器登录 Gemini 以查看用量。";
+"error.geminiParse" = "无法解析 Gemini 用量。";
+"error.geminiRead" = "无法读取 Gemini 用量。";
+"error.geminiBrowserJS" = "请允许浏览器用 AppleScript 执行 JavaScript，然后再刷新。";
+"error.geminiBrowserAutomation" = "请允许 Grok Bar 控制浏览器，然后再刷新。";
+
+"login.pageTitle" = "Grok Usage Bar";
+"login.pageHeading" = "登录成功";
+"login.pageBody" = "可以关闭此页，回到菜单栏。";

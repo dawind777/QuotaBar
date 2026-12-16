@@ -1,0 +1,86 @@
+"menu.signInGrok" = "Sign In to Grok…";
+"menu.signInGemini" = "Sign In to Gemini…";
+"menu.signingInGemini" = "Signing in to Gemini…";
+"menu.openGeminiUsage" = "Open Gemini Usage";
+"menu.refresh" = "Refresh";
+"menu.refreshing" = "Refreshing…";
+"menu.signOutGrok" = "Sign Out of Grok";
+"menu.quit" = "Quit Grok Usage Bar";
+"menu.usagePage" = "Usage";
+"menu.quitShort" = "Quit";
+"panel.tightest" = "Tightest";
+"panel.resets" = "Resets %@";
+"menu.updated" = "Updated %@";
+"menu.updatedUnknown" = "Updated —";
+"menu.grokResets" = "Grok resets %@ · %@";
+"menu.grokResetsUnknown" = "Grok resets —";
+"menu.unavailable" = "Unavailable";
+"menu.resetSuffix" = "  ·  %@";
+
+"provider.grok" = "Grok";
+"provider.codex" = "ChatGPT / Codex";
+"provider.gemini" = "Gemini";
+"provider.codexPlan" = "Plan %@";
+
+"status.notSignedIn" = "Not signed in";
+"status.refreshing" = "Refreshing…";
+"capsule.fallback" = "Usage";
+
+"window.weekly" = "Weekly";
+"window.monthly" = "Monthly";
+"window.fiveHour" = "5-hour";
+"window.current" = "Current period";
+"window.secondary" = "Secondary";
+"window.days" = "%d-day";
+"window.hours" = "%d-hour";
+"window.minutes" = "%dm";
+"window.quota" = "Quota";
+
+"time.justNow" = "just now";
+"time.secondsAgo" = "%ds ago";
+"time.minutesAgo" = "%dm ago";
+"time.hoursAgo" = "%dh ago";
+
+"until.minutes" = "in %dm";
+"until.hours" = "in %dh";
+"until.hoursMinutes" = "in %dh %dm";
+"until.days" = "in %d days";
+"until.weeks" = "in %d weeks";
+
+"error.notSignedInGrok" = "Sign in to see Grok usage.";
+"error.loginTimeout" = "Sign-in timed out. Try again.";
+"error.sessionExpired" = "Session expired. Sign in again.";
+"error.signInURL" = "Could not build the sign-in URL.";
+"error.loginState" = "Login state mismatch.";
+"error.loginCode" = "Sign-in did not return an authorization code.";
+"error.tokenJSON" = "Token endpoint returned invalid JSON.";
+"error.noAccessToken" = "No access token returned.";
+"error.noUserID" = "Signed in, but no user id was returned.";
+"error.loginPort" = "Could not open a local login port.";
+"error.loginListen" = "Could not listen for the login callback.";
+"error.loginCallbackPort" = "Could not read the login callback port.";
+"error.loginCallbackEmpty" = "Empty login callback.";
+"error.emptyResponse" = "Empty response.";
+"error.timeout" = "Request timed out.";
+"error.invalidResponse" = "Invalid response.";
+"error.noResponse" = "No response.";
+"error.cliTimeout" = "%@ timed out.";
+"error.billingParse" = "Could not parse billing data.";
+"error.billingPercent" = "Billing response had no creditUsagePercent.";
+"error.billingHTTP" = "Billing HTTP %d";
+"error.codexSignIn" = "Sign in to ChatGPT / Codex to see usage.";
+"error.codexInit" = "Codex initialize failed.";
+"error.codexLimits" = "Codex rate limits unavailable.";
+"error.codexEmpty" = "Codex rate limits were empty.";
+"error.codexNoWindows" = "Codex returned no usage windows.";
+"error.codexHTTP" = "Codex usage HTTP %d. Sign in again in ChatGPT.";
+"error.codexParse" = "Could not parse Codex usage.";
+"error.geminiSignIn" = "Sign in to Gemini in the browser to see usage.";
+"error.geminiParse" = "Could not parse Gemini usage.";
+"error.geminiRead" = "Could not read Gemini usage.";
+"error.geminiBrowserJS" = "Allow the browser to run JavaScript from AppleScript, then refresh.";
+"error.geminiBrowserAutomation" = "Allow Grok Bar to control the browser, then refresh.";
+
+"login.pageTitle" = "Grok Usage Bar";
+"login.pageHeading" = "You're signed in";
+"login.pageBody" = "Close this tab and return to the menu bar.";

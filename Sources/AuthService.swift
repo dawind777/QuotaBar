@@ -25,7 +25,7 @@ final class AuthService {
     func validAccessToken(for session: Session) throws -> Session {
         if !session.needsRefresh { return session }
         guard let refresh = session.refreshToken, !refresh.isEmpty else {
-            throw AppError.oauth("Session expired. Sign in again.")
+            throw AppError.oauth(L10n.t("error.sessionExpired"))
         }
         let refreshed = try refreshSession(session, refreshToken: refresh)
         if refreshed != session {
@@ -58,16 +58,16 @@ final class AuthService {
             URLQueryItem(name: "plan", value: Constants.oauthPlan),
             URLQueryItem(name: "referrer", value: Constants.oauthReferrer),
         ]
-        guard let url = comps.url else { throw AppError.oauth("Could not build the sign-in URL.") }
+        guard let url = comps.url else { throw AppError.oauth(L10n.t("error.signInURL")) }
         NSWorkspace.shared.open(url)
 
         let query = try server.waitForQuery(timeout: timeout)
         if let err = query["error"] {
             throw AppError.oauth(query["error_description"] ?? err)
         }
-        guard query["state"] == state else { throw AppError.oauth("Login state mismatch.") }
+        guard query["state"] == state else { throw AppError.oauth(L10n.t("error.loginState")) }
         guard let code = query["code"], !code.isEmpty else {
-            throw AppError.oauth("Sign-in did not return an authorization code.")
+            throw AppError.oauth(L10n.t("error.loginCode"))
         }
 
         let tokens = try exchangeCode(code: code, verifier: verifier, redirect: redirect)
@@ -108,7 +108,7 @@ final class AuthService {
         req.httpBody = body
         let (data, http) = try URLSession.shared.syncData(for: req)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AppError.oauth("Token endpoint returned invalid JSON.")
+            throw AppError.oauth(L10n.t("error.tokenJSON"))
         }
         if http.statusCode >= 400 {
             let desc = (obj["error_description"] as? String)
@@ -121,7 +121,7 @@ final class AuthService {
 
     private func sessionFromTokens(_ tokens: [String: Any]) throws -> Session {
         guard let access = tokens["access_token"] as? String, !access.isEmpty else {
-            throw AppError.oauth("No access token returned.")
+            throw AppError.oauth(L10n.t("error.noAccessToken"))
         }
         let refresh = tokens["refresh_token"] as? String
         let expiresIn = (tokens["expires_in"] as? Double)
@@ -134,7 +134,7 @@ final class AuthService {
             if let id = profile["userId"] as? String, !id.isEmpty { userID = id }
             if let em = profile["email"] as? String, !em.isEmpty { email = em }
         }
-        if userID.isEmpty { throw AppError.oauth("Signed in, but no user id was returned.") }
+        if userID.isEmpty { throw AppError.oauth(L10n.t("error.noUserID")) }
 
         return Session(
             accessToken: access,

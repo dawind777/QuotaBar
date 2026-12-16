@@ -11,18 +11,18 @@ enum BillingClient {
 
         let (data, http) = try URLSession.shared.syncData(for: req)
         guard http.statusCode < 400 else {
-            let msg = errorMessage(data) ?? "Billing HTTP \(http.statusCode)"
+            let msg = errorMessage(data) ?? L10n.t("error.billingHTTP", http.statusCode)
             throw AppError.network(msg)
         }
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AppError.network("Could not parse billing data.")
+            throw AppError.network(L10n.t("error.billingParse"))
         }
 
         let config = (root["config"] as? [String: Any]) ?? [:]
         let period = (config["currentPeriod"] as? [String: Any]) ?? [:]
 
         guard let percent = double(config["creditUsagePercent"]) else {
-            throw AppError.network("Billing response had no creditUsagePercent.")
+            throw AppError.network(L10n.t("error.billingPercent"))
         }
 
         let products: [(String, Double)] = ((config["productUsage"] as? [[String: Any]]) ?? []).compactMap { item in
@@ -35,11 +35,11 @@ enum BillingClient {
         let periodType = (period["type"] as? String) ?? ""
         let label: String
         if periodType.uppercased().contains("WEEK") {
-            label = "Weekly"
+            label = L10n.t("window.weekly")
         } else if periodType.uppercased().contains("MONTH") {
-            label = "Monthly"
+            label = L10n.t("window.monthly")
         } else {
-            label = "Current period"
+            label = L10n.t("window.current")
         }
 
         return UsageReading(

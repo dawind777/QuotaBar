@@ -3,10 +3,11 @@ import AppKit
 final class StatusItemController: NSObject {
     private let statusItem: NSStatusItem
     private let barView = CapsuleBarView()
-    private let menu = NSMenu()
+    private let chromeView = CapsuleChromeView()
+    private let panel = UsagePanelController()
     private var timer: Timer?
-    private var reading: UsageReading?
-    private var lastError: String?
+    private var board = UsageBoard.empty
+    private var grokReading: UsageReading?
     private var isRefreshing = false
     private var refreshHovered = false
     private var fetchFinished = false
@@ -14,42 +15,19 @@ final class StatusItemController: NSObject {
     private var spinTimer: Timer?
     private var spinStartedAt: Date?
     private var spinDegrees: CGFloat = 0
+    private var isSigningInGemini = false
+    private var refreshAgain = false
+    private var capsulePressed = false
 
     /// Exactly two revolutions, eased over this duration.
     private let spinDuration: CFTimeInterval = 1.05
     private let spinRevolutions: CGFloat = 2
 
-    private lazy var usageItem = NSMenuItem()
-    private lazy var resetItem = NSMenuItem()
-    private lazy var updatedItem = NSMenuItem()
-    private lazy var productsHeader = NSMenuItem()
-    private var productItems: [NSMenuItem] = []
-    private lazy var signInItem = NSMenuItem(
-        title: "Sign In…",
-        action: #selector(signIn),
-        keyEquivalent: ""
-    )
-    private lazy var refreshMenuItem = NSMenuItem(
-        title: "Refresh",
-        action: #selector(refreshNow),
-        keyEquivalent: "r"
-    )
-    private lazy var signOutItem = NSMenuItem(
-        title: "Sign Out",
-        action: #selector(signOut),
-        keyEquivalent: ""
-    )
-    private lazy var quitItem = NSMenuItem(
-        title: "Quit Grok Usage Bar",
-        action: #selector(quit),
-        keyEquivalent: "q"
-    )
-
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
-        buildMenu()
+        configurePanel()
         configureStatusItem()
         render()
         refreshAsync()
@@ -63,61 +41,67 @@ final class StatusItemController: NSObject {
             self?.refreshAsync()
         }
         barView.onOpenMenu = { [weak self] in
-            self?.popUpMenu()
+            self?.togglePanel()
         }
         barView.onRefreshHoverChange = { [weak self] hovered in
             guard let self else { return }
             self.refreshHovered = hovered
             self.renderBar()
         }
-        statusItem.view = barView
-    }
-
-    private func buildMenu() {
-        for item in [signInItem, refreshMenuItem, signOutItem, quitItem] {
-            item.target = self
+        barView.onPressChange = { [weak self] pressed in
+            guard let self else { return }
+            self.capsulePressed = pressed
+            self.suppressSystemHighlight()
+            self.renderBar()
         }
-
-        menu.addItem(usageItem)
-        menu.addItem(resetItem)
-        menu.addItem(updatedItem)
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(productsHeader)
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(signInItem)
-        menu.addItem(refreshMenuItem)
-        menu.addItem(signOutItem)
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(quitItem)
+        barView.clipsToBounds = false
+        barView.onWindowReady = { [weak self] in
+            self?.scheduleStatusWindowFit()
+        }
+        statusItem.view = barView
+        barView.superview?.clipsToBounds = false
+        fitBarViewToStatusWindow()
+        suppressSystemHighlight()
     }
 
-    /// Non-interactive info row: secondary color + leading SF Symbol.
-    private func styleInfo(_ item: NSMenuItem, symbol: String, _ title: String) {
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        icon?.isTemplate = true
-
-        item.attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: NSFont.menuFont(ofSize: 12),
-                .foregroundColor: NSColor.secondaryLabelColor,
-            ]
-        )
-        item.image = icon
-        item.isEnabled = false
-        item.action = nil
-        item.target = nil
-        item.toolTip = title
+    /// The menu bar draws its own capsule around a clicked status item.
+    /// Keep that system highlight off so only our capsule changes color.
+    private func suppressSystemHighlight() {
+        statusItem.highlightMode = false
+        if statusItem.responds(to: NSSelectorFromString("setButtonHighlighted:")) {
+            statusItem.setValue(false, forKey: "buttonHighlighted")
+        }
+        for delay in [0.0, 0.05, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                self.statusItem.highlightMode = false
+                if self.statusItem.responds(to: NSSelectorFromString("setButtonHighlighted:")) {
+                    self.statusItem.setValue(false, forKey: "buttonHighlighted")
+                }
+            }
+        }
     }
 
-    private func popUpMenu() {
-        menu.popUp(
-            positioning: nil,
-            at: NSPoint(x: 0, y: 0),
-            in: barView
-        )
+    private func configurePanel() {
+        panel.onRefresh = { [weak self] in self?.refreshAsync() }
+        panel.onOpenUsage = { [weak self] in self?.openGeminiUsage() }
+        panel.onQuit = { NSApp.terminate(nil) }
+        panel.onSignInGrok = { [weak self] in self?.signInGrok() }
+        panel.onSignInGemini = { [weak self] in self?.signInGemini() }
+        panel.onVisibilityChange = { [weak self] in
+            guard let self else { return }
+            if !self.panel.isVisible {
+                self.capsulePressed = false
+            }
+            self.suppressSystemHighlight()
+            self.renderBar()
+        }
+    }
+
+    private func togglePanel() {
+        panel.toggle(relativeTo: barView, model: panelModel())
+        suppressSystemHighlight()
+        renderBar()
     }
 
     private func startTimer() {
@@ -130,90 +114,140 @@ final class StatusItemController: NSObject {
         }
     }
 
-    @objc private func refreshNow() {
-        refreshAsync()
+    private func signInGemini() {
+        guard !isSigningInGemini else { return }
+        isSigningInGemini = true
+        render()
+        GeminiUsageClient.presentLogin { [weak self] in
+            self?.isSigningInGemini = false
+            self?.refreshAsync()
+        }
     }
 
-    @objc private func signIn() {
+    private func openGeminiUsage() {
+        if let url = URL(string: "https://gemini.google.com/usage") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func signInGrok() {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 _ = try AuthService.shared.signInWithBrowser()
                 DispatchQueue.main.async {
-                    self?.lastError = nil
                     self?.refreshAsync()
                 }
             } catch {
                 DispatchQueue.main.async {
-                    self?.lastError = error.localizedDescription
+                    self?.board.grok = .unavailable(
+                        id: "grok",
+                        shortName: "Grok",
+                        title: L10n.t("provider.grok"),
+                        detail: error.localizedDescription
+                    )
                     self?.render()
                 }
             }
         }
     }
 
-    @objc private func signOut() {
-        AuthService.shared.clearSession()
-        reading = nil
-        lastError = nil
-        render()
-    }
-
-    @objc private func quit() {
-        NSApp.terminate(nil)
-    }
-
     private func refreshAsync() {
-        guard !isRefreshing else { return }
+        if isRefreshing {
+            refreshAgain = true
+            return
+        }
         isRefreshing = true
         fetchFinished = false
         spinFinished = false
         refreshHovered = false
         barView.refreshHovered = false
         barView.isRefreshing = true
-        refreshMenuItem.title = "Refreshing…"
-        refreshMenuItem.isEnabled = false
         startSpinAnimation()
         renderBar()
+        if panel.isVisible {
+            panel.render(panelModel())
+        }
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            do {
-                guard var session = AuthService.shared.loadSession() else {
-                    throw AppError.notSignedIn
-                }
-                session = try AuthService.shared.validAccessToken(for: session)
-                let next = try BillingClient.fetch(session: session)
-                DispatchQueue.main.async {
-                    self?.reading = next
-                    self?.lastError = nil
-                    self?.fetchFinished = true
-                    self?.maybeFinishRefresh()
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    if case AppError.notSignedIn = error {
-                        self?.reading = nil
-                    }
-                    self?.lastError = error.localizedDescription
-                    self?.fetchFinished = true
-                    self?.maybeFinishRefresh()
-                }
+            let grok = Self.fetchGrok()
+            let group = DispatchGroup()
+            var codex = ProviderReading.unavailable(
+                id: "codex", shortName: "Codex", title: L10n.t("provider.codex"), detail: L10n.t("status.refreshing")
+            )
+            var gemini = ProviderReading.unavailable(
+                id: "gemini", shortName: "Gemini", title: L10n.t("provider.gemini"), detail: L10n.t("status.refreshing")
+            )
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                codex = CodexUsageClient.fetch()
+                group.leave()
             }
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                gemini = GeminiUsageClient.fetch()
+                group.leave()
+            }
+            group.wait()
+
+            DispatchQueue.main.async {
+                self?.grokReading = grok.reading
+                self?.board = UsageBoard(grok: grok.provider, codex: codex, gemini: gemini)
+                self?.fetchFinished = true
+                self?.maybeFinishRefresh()
+            }
+        }
+    }
+
+    private static func fetchGrok() -> (provider: ProviderReading, reading: UsageReading?) {
+        do {
+            guard var session = AuthService.shared.loadSession() else {
+                throw AppError.notSignedIn
+            }
+            session = try AuthService.shared.validAccessToken(for: session)
+            let next = try BillingClient.fetch(session: session)
+            var windows = [
+                QuotaWindow(name: next.periodLabel, percent: next.percent, resetsAt: next.periodEnd),
+            ]
+            windows.append(contentsOf: next.products.map {
+                QuotaWindow(name: $0.name, percent: $0.percent, resetsAt: nil)
+            })
+            let provider = ProviderReading(
+                id: "grok",
+                shortName: "Grok",
+                title: L10n.t("provider.grok"),
+                percent: next.percent,
+                windows: windows,
+                detail: nil,
+                fetchedAt: next.fetchedAt
+            )
+            return (provider, next)
+        } catch {
+            return (
+                .unavailable(
+                    id: "grok",
+                    shortName: "Grok",
+                    title: L10n.t("provider.grok"),
+                    detail: error.localizedDescription
+                ),
+                nil
+            )
         }
     }
 
     /// Finish only after both the network call and the 2-turn spin complete.
     private func maybeFinishRefresh() {
         guard fetchFinished, spinFinished else {
-            // Keep showing latest reading while spin finishes.
             if fetchFinished { render() }
             return
         }
         isRefreshing = false
         barView.isRefreshing = false
-        refreshMenuItem.title = "Refresh"
-        refreshMenuItem.isEnabled = true
         spinDegrees = 0
         render()
+        if refreshAgain {
+            refreshAgain = false
+            refreshAsync()
+        }
     }
 
     private func startSpinAnimation() {
@@ -250,98 +284,124 @@ final class StatusItemController: NSObject {
     }
 
     private func render() {
-        let signedIn = AuthService.shared.loadSession() != nil
-        signInItem.isHidden = signedIn
-        signOutItem.isHidden = !signedIn
-        refreshMenuItem.isHidden = !signedIn
-
-        clearProductItems()
-
-        if let reading {
-            styleInfo(
-                usageItem,
-                symbol: "chart.bar.fill",
-                "\(reading.periodLabel) usage  \(UsageFormat.percent(reading.percent))"
-            )
-            if let end = reading.periodEnd {
-                styleInfo(
-                    resetItem,
-                    symbol: "calendar",
-                    "Resets \(UsageFormat.reset(end)) · \(UsageFormat.absolute(end))"
-                )
-            } else {
-                styleInfo(resetItem, symbol: "calendar", "Resets —")
-            }
-            styleInfo(
-                updatedItem,
-                symbol: "clock",
-                "Updated \(UsageFormat.relative(reading.fetchedAt))"
-            )
-
-            if !reading.products.isEmpty {
-                productsHeader.isHidden = false
-                styleInfo(productsHeader, symbol: "square.stack.3d.up", "By product")
-                for product in reading.products {
-                    let item = NSMenuItem()
-                    styleInfo(
-                        item,
-                        symbol: "circle.fill",
-                        "\(product.name)  \(UsageFormat.percent(product.percent))"
-                    )
-                    let index = menu.index(of: productsHeader) + 1 + productItems.count
-                    menu.insertItem(item, at: index)
-                    productItems.append(item)
-                }
-            } else {
-                productsHeader.isHidden = true
-            }
-        } else {
-            styleInfo(usageItem, symbol: "exclamationmark.circle", lastError ?? "Not signed in")
-            styleInfo(resetItem, symbol: "calendar", "Resets —")
-            styleInfo(updatedItem, symbol: "clock", "Updated —")
-            productsHeader.isHidden = true
-        }
-
         renderBar()
+        if panel.isVisible {
+            panel.render(panelModel())
+        }
+    }
+
+    private func panelModel() -> UsagePanelModel {
+        let stamps = board.providers.compactMap(\.fetchedAt)
+        let updated: String
+        if let latest = stamps.max() {
+            updated = L10n.t("menu.updated", UsageFormat.relative(latest))
+        } else {
+            updated = L10n.t("menu.updatedUnknown")
+        }
+        let geminiNeedsSignIn = board.gemini.percent == nil
+            && (board.gemini.detail == L10n.t("error.geminiSignIn") || board.gemini.detail == L10n.t("status.notSignedIn"))
+        return UsagePanelModel(
+            board: board,
+            grokPeriodLabel: grokReading?.periodLabel,
+            grokPeriodEnd: grokReading?.periodEnd,
+            updatedText: updated,
+            grokSignedIn: AuthService.shared.loadSession() != nil,
+            geminiNeedsSignIn: geminiNeedsSignIn || isSigningInGemini,
+            signingInGemini: isSigningInGemini,
+            refreshing: isRefreshing
+        )
     }
 
     private func renderBar() {
-        let signedIn = AuthService.shared.loadSession() != nil
-        let snapshot: CapsuleRenderer.Snapshot
-        if let reading {
-            snapshot = CapsuleRenderer.make(
-                percent: reading.percent,
-                title: UsageFormat.percent(reading.percent),
-                showRefresh: signedIn,
-                refreshing: isRefreshing,
-                refreshHovered: refreshHovered && !isRefreshing,
-                refreshRotationDegrees: spinDegrees
+        let segments = board.providers.map { provider in
+            CapsuleRenderer.Segment(
+                name: provider.shortName,
+                percent: provider.percent,
+                value: provider.percent.map(UsageFormat.percent) ?? "—"
             )
-            barView.toolTip = "Grok \(reading.periodLabel.lowercased()) usage \(UsageFormat.percent(reading.percent))"
-        } else {
-            snapshot = CapsuleRenderer.make(
-                percent: nil,
-                title: "Grok",
-                showRefresh: false,
-                refreshing: false,
-                refreshHovered: false,
-                refreshRotationDegrees: 0
-            )
-            barView.toolTip = lastError ?? "Sign in to see Grok usage"
         }
+        let contentWidth = CapsuleRenderer.contentWidth(segments: segments, showRefresh: true)
+        statusItem.length = contentWidth
+        barView.clipsToBounds = false
+        barView.superview?.clipsToBounds = false
+        fitBarViewToStatusWindow()
 
+        let contentSize = barView.window?.contentView?.bounds.size
+        let windowSize = contentSize ?? barView.window?.frame.size ?? NSSize(width: contentWidth + 16, height: 30)
+        let canvas = NSSize(
+            width: max(contentWidth, windowSize.width),
+            height: max(CapsuleRenderer.viewHeight, windowSize.height)
+        )
+        let bleed = max(0, (canvas.width - contentWidth) / 2)
+        let snapshot = CapsuleRenderer.make(
+            segments: segments,
+            showRefresh: true,
+            refreshing: isRefreshing,
+            refreshHovered: refreshHovered && !isRefreshing,
+            refreshRotationDegrees: spinDegrees,
+            emphasized: capsulePressed || panel.isVisible,
+            appearance: barView.effectiveAppearance,
+            canvasSize: canvas,
+            horizontalBleed: bleed
+        )
+        let tips = board.providers.map { provider -> String in
+            if let percent = provider.percent {
+                return "\(provider.shortName) \(UsageFormat.percent(percent))"
+            }
+            return "\(provider.shortName) —"
+        }
+        barView.toolTip = tips.joined(separator: "  ·  ")
         barView.snapshot = snapshot
         barView.isRefreshing = isRefreshing
-        let size = snapshot.image.size
-        barView.frame = NSRect(origin: .zero, size: size)
-        statusItem.length = size.width
+        barView.needsDisplay = true
+        installChrome(image: snapshot.image)
+        fitBarViewToStatusWindow()
+        scheduleStatusWindowFit()
+    }
+
+    /// The status bar resets the click view to the 22 pt thickness.
+    /// Paint the window-sized capsule on the content view, which stays 30 pt tall.
+    private func installChrome(image: NSImage) {
+        guard let content = barView.window?.contentView else {
+            barView.drawsCapsule = true
+            return
+        }
+        if chromeView.superview !== content {
+            chromeView.removeFromSuperview()
+            content.addSubview(chromeView, positioned: .below, relativeTo: nil)
+        }
+        chromeView.frame = content.bounds
+        chromeView.autoresizingMask = [.width, .height]
+        chromeView.image = image
+        barView.drawsCapsule = false
         barView.needsDisplay = true
     }
 
-    private func clearProductItems() {
-        for item in productItems {
-            menu.removeItem(item)
+    /// The status bar lays the item view out at the 22 pt thickness, inset inside a 30 pt window.
+    /// The click highlight follows that window, so the capsule view has to occupy the same rect.
+    private func fitBarViewToStatusWindow() {
+        guard let superview = barView.superview, let content = barView.window?.contentView else { return }
+        let fitted = content.convert(content.bounds, to: superview)
+        guard fitted.width > 1, fitted.height > 1 else { return }
+        barView.fittedHeight = fitted.height
+        if barView.frame != fitted {
+            barView.frame = fitted
         }
-        productItems.removeAll()
+    }
+
+    /// Status-bar layout can put the view back on the 22 pt thickness. Re-fit on the next turn.
+    private func scheduleStatusWindowFit() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let previous = self.barView.snapshot?.image.size
+            self.fitBarViewToStatusWindow()
+            if let image = self.barView.snapshot?.image {
+                self.installChrome(image: image)
+            }
+            let content = self.barView.window?.contentView?.bounds.size
+            if previous?.width != content?.width || previous?.height != content?.height {
+                self.renderBar()
+            }
+        }
     }
 }

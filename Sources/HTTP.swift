@@ -10,25 +10,25 @@ extension URLSession {
             } else if let data, let response {
                 box = .success((data, response))
             } else {
-                box = .failure(AppError.network("Empty response."))
+                box = .failure(AppError.network(L10n.t("error.emptyResponse")))
             }
             sema.signal()
         }
         task.resume()
         if sema.wait(timeout: .now() + timeout) == .timedOut {
             task.cancel()
-            throw AppError.network("Request timed out.")
+            throw AppError.network(L10n.t("error.timeout"))
         }
         switch box {
         case .success(let pair):
             guard let http = pair.1 as? HTTPURLResponse else {
-                throw AppError.network("Invalid response.")
+                throw AppError.network(L10n.t("error.invalidResponse"))
             }
             return (pair.0, http)
         case .failure(let error):
             throw error
         case .none:
-            throw AppError.network("No response.")
+            throw AppError.network(L10n.t("error.noResponse"))
         }
     }
 }

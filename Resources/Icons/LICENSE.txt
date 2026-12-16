@@ -1,0 +1,4 @@
+Remix Icon License v1.0
+https://remixicon.com
+
+The SVG files in this folder are from Remix Icon and are used only to identify the corresponding products in the usage panel.

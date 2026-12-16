@@ -18,13 +18,26 @@ final class CapsuleBarView: NSView {
     var onRefresh: (() -> Void)?
     var onOpenMenu: (() -> Void)?
     var onRefreshHoverChange: ((Bool) -> Void)?
+    var onPressChange: ((Bool) -> Void)?
+    var onWindowReady: (() -> Void)?
+    /// When the capsule is painted by the window-sized chrome view, this view only handles clicks.
+    var drawsCapsule = true
+    /// Status-item window height. The bar draws to this, not the 22 pt thickness.
+    var fittedHeight: CGFloat = CapsuleRenderer.viewHeight
+
+    override var allowsVibrancy: Bool { false }
 
     override var isFlipped: Bool { false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override var intrinsicContentSize: NSSize {
-        snapshot?.image.size ?? NSSize(width: 80, height: 22)
+        NSSize(width: snapshot?.width ?? 80, height: fittedHeight)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowReady?()
     }
 
     override func updateTrackingAreas() {
@@ -43,17 +56,28 @@ final class CapsuleBarView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let image = snapshot?.image else { return }
-        let frame = imageFrame()
+        guard drawsCapsule, let image = snapshot?.image else { return }
+        clipsToBounds = false
+        superview?.clipsToBounds = false
+        let frame = image.size == bounds.size ? bounds : imageFrame()
         image.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
     }
 
     override func mouseDown(with event: NSEvent) {
+        onPressChange?(true)
         let pointInImage = pointInImageSpace(from: event)
         if let snapshot, snapshot.showRefresh, !isRefreshing, snapshot.refreshRect.contains(pointInImage) {
             onRefresh?()
         } else {
             onOpenMenu?()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onPressChange?(false)
+        // The status item can re-apply its highlight after the click finishes.
+        DispatchQueue.main.async { [weak self] in
+            self?.onPressChange?(false)
         }
     }
 
@@ -94,6 +118,23 @@ final class CapsuleBarView: NSView {
     }
 }
 
+/// Paints the capsule across the whole status-item window.
+/// The status bar keeps the click view at the 22 pt thickness, so this view owns the drawing.
+final class CapsuleChromeView: NSView {
+    var image: NSImage? {
+        didSet { needsDisplay = true }
+    }
+
+    override var allowsVibrancy: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image else { return }
+        image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
+    }
+}
+
 /// Renders the menu-bar capsule into an image and reports the refresh hit rect.
 enum CapsuleRenderer {
     struct Snapshot {
@@ -104,12 +145,20 @@ enum CapsuleRenderer {
         var showRefresh: Bool
     }
 
-    private static let barWidth: CGFloat = 44
-    private static let barHeight: CGFloat = 5
+    struct Segment {
+        var name: String
+        var percent: Double?
+        var value: String
+    }
+
+    private static let barWidth: CGFloat = 22
+    private static let barHeight: CGFloat = 4
     private static let edgePad: CGFloat = 3
-    private static let hPad: CGFloat = 8
-    private static let gap: CGFloat = 6
-    private static let height: CGFloat = 22
+    private static let hPad: CGFloat = 9
+    private static let gap: CGFloat = 4
+    private static let segmentGap: CGFloat = 8
+    static let viewHeight: CGFloat = 22
+    private static let height: CGFloat = viewHeight
 
     private static var refreshIcon: NSImage? = loadRefreshIcon()
 
@@ -117,45 +166,76 @@ enum CapsuleRenderer {
         max(12, height - 2 - (edgePad * 2))
     }
 
+    static func contentWidth(segments: [Segment], showRefresh: Bool) -> CGFloat {
+        let items = segments.isEmpty
+            ? [Segment(name: "", percent: nil, value: L10n.t("capsule.fallback"))]
+            : segments
+        var width = hPad
+        for (index, segment) in items.enumerated() {
+            if index > 0 { width += segmentGap }
+            if !segment.name.isEmpty {
+                width += ceil((segment.name as NSString).size(withAttributes: nameAttrs).width) + gap
+            }
+            width += barWidth + gap
+            width += ceil((segment.value as NSString).size(withAttributes: titleAttrs).width)
+        }
+        width += showRefresh ? (gap + circleSize + edgePad) : hPad
+        return width
+    }
+
     private static let titleAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.menuBarFont(ofSize: 12),
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
         .foregroundColor: NSColor.labelColor,
     ]
 
+    private static let nameAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.menuBarFont(ofSize: 11),
+        .foregroundColor: NSColor.labelColor.withAlphaComponent(0.72),
+    ]
+
     static func make(
-        percent: Double?,
-        title: String,
+        segments: [Segment],
         showRefresh: Bool,
         refreshing: Bool,
         refreshHovered: Bool = false,
-        refreshRotationDegrees: CGFloat = 0
+        refreshRotationDegrees: CGFloat = 0,
+        emphasized: Bool = false,
+        appearance: NSAppearance = NSAppearance.currentDrawing(),
+        canvasSize: NSSize? = nil,
+        horizontalBleed: CGFloat = 0
     ) -> Snapshot {
-        let titleWidth = ceil((title as NSString).size(withAttributes: titleAttrs).width)
-        let refreshExtra = showRefresh ? (gap + circleSize + edgePad) : hPad
-        let width = hPad + barWidth + gap + titleWidth + refreshExtra
+        let items = segments.isEmpty
+            ? [Segment(name: "", percent: nil, value: L10n.t("capsule.fallback"))]
+            : segments
+        let width = contentWidth(segments: items, showRefresh: showRefresh)
+        let canvas = canvasSize ?? NSSize(width: width, height: height)
+        let bleed = max(0, horizontalBleed)
 
-        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { bounds in
-            draw(
-                in: bounds,
-                percent: percent,
-                title: title,
-                showRefresh: showRefresh,
-                refreshing: refreshing,
-                refreshHovered: refreshHovered,
-                refreshRotationDegrees: refreshRotationDegrees
-            )
+        let image = NSImage(size: canvas, flipped: false) { bounds in
+            appearance.performAsCurrentDrawingAppearance {
+                draw(
+                    in: bounds,
+                    segments: items,
+                    showRefresh: showRefresh,
+                    refreshing: refreshing,
+                    refreshHovered: refreshHovered,
+                    refreshRotationDegrees: refreshRotationDegrees,
+                    emphasized: emphasized,
+                    horizontalBleed: bleed
+                )
+            }
             return true
         }
 
-        let content = NSRect(x: 0.5, y: 1, width: width - 1, height: height - 2)
+        let content = NSRect(x: bleed + 0.5, y: 1, width: width - 1, height: canvas.height - 2)
         let refreshRect: NSRect
         if showRefresh {
             let circleX = content.maxX - edgePad - circleSize
             refreshRect = NSRect(
                 x: circleX - 3,
                 y: 0,
-                width: width - (circleX - 3),
-                height: height
+                width: canvas.width - (circleX - 3),
+                height: canvas.height
             )
         } else {
             refreshRect = .zero
@@ -166,54 +246,74 @@ enum CapsuleRenderer {
 
     private static func draw(
         in bounds: NSRect,
-        percent: Double?,
-        title: String,
+        segments: [Segment],
         showRefresh: Bool,
         refreshing: Bool,
         refreshHovered: Bool,
-        refreshRotationDegrees: CGFloat
+        refreshRotationDegrees: CGFloat,
+        emphasized: Bool,
+        horizontalBleed: CGFloat
     ) {
-        let content = bounds.insetBy(dx: 0.5, dy: 1)
+        let capsuleRect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let capsule = NSBezierPath(
-            roundedRect: content,
-            xRadius: content.height / 2,
-            yRadius: content.height / 2
+            roundedRect: capsuleRect,
+            xRadius: capsuleRect.height / 2,
+            yRadius: capsuleRect.height / 2
         )
-        NSColor.labelColor.withAlphaComponent(0.10).setFill()
+        NSColor.labelColor.withAlphaComponent(emphasized ? 0.18 : 0.06).setFill()
         capsule.fill()
-        NSColor.labelColor.withAlphaComponent(0.18).setStroke()
-        capsule.lineWidth = 1
+        NSColor.labelColor.withAlphaComponent(emphasized ? 0.22 : 0.08).setStroke()
+        capsule.lineWidth = 0.5
         capsule.stroke()
 
+        let content = NSRect(
+            x: horizontalBleed + 0.5,
+            y: 1,
+            width: max(0, bounds.width - horizontalBleed * 2 - 1),
+            height: bounds.height - 2
+        )
         var x = content.minX + hPad
         let midY = content.midY
 
-        let barRect = NSRect(x: x, y: midY - barHeight / 2, width: barWidth, height: barHeight)
-        let track = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-        NSColor.labelColor.withAlphaComponent(0.20).setFill()
-        track.fill()
+        for (index, segment) in segments.enumerated() {
+            if index > 0 { x += segmentGap }
+            if !segment.name.isEmpty {
+                let nameSize = (segment.name as NSString).size(withAttributes: nameAttrs)
+                (segment.name as NSString).draw(
+                    at: NSPoint(x: x, y: midY - nameSize.height / 2 - 0.5),
+                    withAttributes: nameAttrs
+                )
+                x += ceil(nameSize.width) + gap
+            }
 
-        if let percent {
-            let clamped = min(100, max(0, percent))
-            let fillWidth = max(barHeight, barRect.width * CGFloat(clamped / 100))
-            let fillRect = NSRect(x: barRect.minX, y: barRect.minY, width: fillWidth, height: barRect.height)
-            let fill = NSBezierPath(roundedRect: fillRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-            ProgressBarImage.fillColor(for: clamped).setFill()
-            fill.fill()
+            let barRect = NSRect(x: x, y: midY - barHeight / 2, width: barWidth, height: barHeight)
+            let track = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
+            NSColor.labelColor.withAlphaComponent(0.14).setFill()
+            track.fill()
+
+            if let percent = segment.percent {
+                let clamped = min(100, max(0, percent))
+                let fillWidth = max(barHeight, barRect.width * CGFloat(clamped / 100))
+                let fillRect = NSRect(x: barRect.minX, y: barRect.minY, width: fillWidth, height: barRect.height)
+                let fill = NSBezierPath(roundedRect: fillRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
+                ProgressBarImage.fillColor(for: clamped).setFill()
+                fill.fill()
+            }
+
+            x = barRect.maxX + gap
+            let titleSize = (segment.value as NSString).size(withAttributes: titleAttrs)
+            (segment.value as NSString).draw(
+                at: NSPoint(x: x, y: midY - titleSize.height / 2 - 0.5),
+                withAttributes: titleAttrs
+            )
+            x += ceil(titleSize.width)
         }
-
-        x = barRect.maxX + gap
-        let titleSize = (title as NSString).size(withAttributes: titleAttrs)
-        (title as NSString).draw(
-            at: NSPoint(x: x, y: midY - titleSize.height / 2 - 0.5),
-            withAttributes: titleAttrs
-        )
 
         guard showRefresh else { return }
 
         let circleRect = NSRect(
             x: content.maxX - edgePad - circleSize,
-            y: content.minY + edgePad,
+            y: content.midY - circleSize / 2,
             width: circleSize,
             height: circleSize
         )
@@ -245,7 +345,7 @@ enum CapsuleRenderer {
         if let icon = refreshIcon {
             let inset = max(1.2, circleSize * 0.08)
             let drawRect = circleRect.insetBy(dx: inset, dy: inset)
-            let tinted = tintedIcon(icon, color: NSColor.white.withAlphaComponent(iconAlpha))
+            let tinted = tintedIcon(icon, color: NSColor.labelColor.withAlphaComponent(iconAlpha))
 
             NSGraphicsContext.saveGraphicsState()
             let transform = NSAffineTransform()

@@ -17,4 +17,8 @@ enum Constants {
 
     /// Billing is a read-only meter; polling it does not burn Grok Build credits.
     static let refreshInterval: TimeInterval = 5 * 60
+
+    static let codexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
+    static let codexUserAgent = "codex-cli"
+    static let cliTimeout: TimeInterval = 25
 }

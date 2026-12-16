@@ -51,6 +51,7 @@ enum UsageFormat {
     static func reset(_ date: Date?) -> String {
         guard let date else { return "—" }
         let formatter = RelativeDateTimeFormatter()
+        formatter.locale = L10n.locale
         formatter.unitsStyle = .full
         return formatter.localizedString(for: date, relativeTo: Date())
     }
@@ -58,6 +59,7 @@ enum UsageFormat {
     static func absolute(_ date: Date?) -> String {
         guard let date else { return "—" }
         let formatter = DateFormatter()
+        formatter.locale = L10n.locale
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter.string(from: date)
@@ -65,9 +67,42 @@ enum UsageFormat {
 
     static func relative(_ date: Date) -> String {
         let seconds = Date().timeIntervalSince(date)
-        if seconds < 15 { return "just now" }
-        if seconds < 60 { return "\(Int(seconds))s ago" }
-        if seconds < 3600 { return "\(Int(seconds / 60))m ago" }
-        return "\(Int(seconds / 3600))h ago"
+        if seconds < 15 { return L10n.t("time.justNow") }
+        if seconds < 60 { return L10n.t("time.secondsAgo", Int(seconds)) }
+        if seconds < 3600 { return L10n.t("time.minutesAgo", Int(seconds / 60)) }
+        return L10n.t("time.hoursAgo", Int(seconds / 3600))
+    }
+
+    /// Compact countdown used on the usage cards, e.g. "6 天后" or "5 小时 35 分钟后".
+    static func until(_ date: Date) -> String {
+        let seconds = max(0, date.timeIntervalSinceNow)
+        let totalMinutes = max(1, Int((seconds / 60).rounded()))
+        if totalMinutes < 60 {
+            return L10n.t("until.minutes", totalMinutes)
+        }
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours < 24 {
+            if minutes == 0 { return L10n.t("until.hours", hours) }
+            return L10n.t("until.hoursMinutes", hours, minutes)
+        }
+        let days = max(1, Int((seconds / 86_400).rounded()))
+        if days < 14 {
+            return L10n.t("until.days", days)
+        }
+        let weeks = max(1, Int((Double(days) / 7).rounded()))
+        return L10n.t("until.weeks", weeks)
+    }
+
+    static func clock(_ date: Date?) -> String {
+        guard let date else { return "—" }
+        let formatter = DateFormatter()
+        formatter.locale = L10n.locale
+        if L10n.locale.identifier.lowercased().hasPrefix("zh") {
+            formatter.dateFormat = "M月d日 HH:mm"
+        } else {
+            formatter.dateFormat = "MMM d, HH:mm"
+        }
+        return formatter.string(from: date)
     }
 }
