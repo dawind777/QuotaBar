@@ -66,7 +66,10 @@ QuotaBar 坚持本地优先、源码透明、最小权限：
 make uninstall
 ```
 
-## 致谢与许可
+## 贡献者与许可
+
+- **dawind777** — 作者与维护者（[CrescentArc](https://crescentarc.cc/)）
+- **Antigravity** — AI 结对开发与贡献者
 
 MIT © [CrescentArc](https://crescentarc.cc/)
 

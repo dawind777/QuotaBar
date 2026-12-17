@@ -66,7 +66,10 @@ QuotaBar is built to be local-first and fully auditable:
 make uninstall
 ```
 
-## Credits & License
+## Contributors & License
+
+- **dawind777** — Creator & Maintainer ([CrescentArc](https://crescentarc.cc/))
+- **Antigravity** — AI Pair Programmer & Contributor
 
 MIT © [CrescentArc](https://crescentarc.cc/)
 
