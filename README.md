@@ -29,6 +29,10 @@ If you bounce between **Grok**, **ChatGPT / Codex**, and **Gemini** all day, hit
 
 ## Install
 
+**Option 1 — Download directly (Recommended)**  
+Download `QuotaBar.zip` from [GitHub Releases](https://github.com/dawind777/QuotaBar/releases/latest), unzip it, and move `QuotaBar.app` into `/Applications` or `~/Applications`.
+
+**Option 2 — Build from source**  
 Requires **macOS 12+** and Xcode Command Line Tools.
 
 ```bash

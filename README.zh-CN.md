@@ -29,6 +29,10 @@
 
 ## 安装
 
+**方式一：直接下载安装包（推荐）**  
+前往 [GitHub Releases](https://github.com/dawind777/QuotaBar/releases/latest) 下载最新的 `QuotaBar.zip`，解压后将 `QuotaBar.app` 拖入「应用程序」文件夹即可使用。
+
+**方式二：从源码编译**  
 需要 **macOS 12+** 与 Xcode Command Line Tools。
 
 ```bash
