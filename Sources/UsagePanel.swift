@@ -24,9 +24,14 @@ final class UsagePanelController: NSObject {
     private let panel: NSPanel
     private let stack = NSStackView()
     private let content = NSView()
+    private let arrowView = PopoverArrowView()
+    private var arrowCenterXConstraint: NSLayoutConstraint?
+    private let arrowHeight: CGFloat = 7
     private var outsideMonitor: Any?
     private var localMonitor: Any?
+    private var anchorObservers: [NSObjectProtocol] = []
     private weak var anchorView: NSView?
+    private var lastTargetHeight: CGFloat = 0
     private var showSettings = false
     private var lastModel: UsagePanelModel?
     private var updateState: UpdateState = .idle
@@ -63,21 +68,31 @@ final class UsagePanelController: NSObject {
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
         ])
 
+        let root = NSView()
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor.clear.cgColor
+
+        arrowView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(arrowView)
+        let arrowX = arrowView.centerXAnchor.constraint(equalTo: root.leadingAnchor, constant: panelWidth / 2)
+        arrowCenterXConstraint = arrowX
+        NSLayoutConstraint.activate([
+            arrowX,
+            arrowView.topAnchor.constraint(equalTo: root.topAnchor),
+            arrowView.widthAnchor.constraint(equalToConstant: 18),
+            arrowView.heightAnchor.constraint(equalToConstant: arrowHeight + 1),
+        ])
+
+        let body: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .clear
             glass.cornerRadius = 22
-            glass.tintColor = NSColor.white.withAlphaComponent(0.10)
-            glass.wantsLayer = true
-            glass.layer?.cornerRadius = 22
-            glass.layer?.cornerCurve = .continuous
-            glass.layer?.borderWidth = 0.5
-            glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
             if #available(macOS 27.0, *) {
                 glass.effectIsInteractive = true
             }
             glass.contentView = content
-            panel.contentView = glass
+            body = glass
         } else {
             let effect = NSVisualEffectView()
             effect.material = .hudWindow
@@ -87,7 +102,7 @@ final class UsagePanelController: NSObject {
             effect.layer?.cornerRadius = 22
             effect.layer?.masksToBounds = true
             effect.layer?.borderWidth = 0.5
-            effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
+            effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
             content.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(content)
             NSLayoutConstraint.activate([
@@ -96,8 +111,17 @@ final class UsagePanelController: NSObject {
                 content.topAnchor.constraint(equalTo: effect.topAnchor),
                 content.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
             ])
-            panel.contentView = effect
+            body = effect
         }
+        body.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            body.topAnchor.constraint(equalTo: root.topAnchor, constant: arrowHeight),
+            body.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        panel.contentView = root
     }
 
     func toggle(relativeTo view: NSView, model: UsagePanelModel) {
@@ -140,6 +164,7 @@ final class UsagePanelController: NSObject {
         }, completionHandler: { [weak self] in
             guard let self, self.isClosing else { return }
             self.isClosing = false
+            self.showSettings = false
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
             self.onVisibilityChange?()
@@ -154,7 +179,7 @@ final class UsagePanelController: NSObject {
                 settingsView.alphaValue = 0
             }
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
+                ctx.duration = 0.32
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 panel.animator().setFrame(targetFrame, display: true)
                 if !wasShowingSettings, let settingsView = settingsCardView {
@@ -163,6 +188,28 @@ final class UsagePanelController: NSObject {
             }
         } else {
             panel.setFrame(targetFrame, display: true)
+        }
+    }
+
+    func reposition(animated: Bool = true) {
+        guard panel.isVisible, !isClosing, lastTargetHeight > 0 else { return }
+        let frame = targetFrame(forHeight: lastTargetHeight)
+        let dx = abs(frame.origin.x - panel.frame.origin.x)
+        let dy = abs(frame.origin.y - panel.frame.origin.y)
+        if dx <= 0.5 && dy <= 0.5 {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            return
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.28
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(frame, display: true)
+                panel.contentView?.layoutSubtreeIfNeeded()
+            }
+        } else {
+            panel.setFrame(frame, display: true)
+            panel.contentView?.layoutSubtreeIfNeeded()
         }
     }
 
@@ -191,16 +238,17 @@ final class UsagePanelController: NSObject {
         // Force layout at exact panelWidth so fittingSize.height is accurate.
         content.frame = NSRect(x: 0, y: 0, width: panelWidth, height: 1000)
         content.layoutSubtreeIfNeeded()
-        let height = ceil(stack.fittingSize.height) + 20
+        let height = ceil(stack.fittingSize.height) + 20 + arrowHeight
+        lastTargetHeight = height
         return targetFrame(forHeight: height)
     }
 
     private func targetFrame(forHeight height: CGFloat) -> NSRect {
         if let view = anchorView, let window = view.window {
-            let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
+            let winFrame = window.frame
             var frame = NSRect(
-                x: (rect.midX - panelWidth / 2).rounded(),
-                y: rect.minY - height - 6,
+                x: (winFrame.midX - panelWidth / 2).rounded(),
+                y: winFrame.minY - height - 2,
                 width: panelWidth,
                 height: height
             )
@@ -208,9 +256,11 @@ final class UsagePanelController: NSObject {
                 let visible = screen.visibleFrame
                 frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
                 if frame.origin.y < visible.minY + 8 {
-                    frame.origin.y = rect.maxY + 6
+                    frame.origin.y = winFrame.maxY + 6
                 }
             }
+            let localArrowX = min(max(winFrame.midX - frame.origin.x, 30), panelWidth - 30)
+            arrowCenterXConstraint?.constant = localArrowX
             return frame
         }
         var frame = panel.frame
@@ -225,36 +275,39 @@ final class UsagePanelController: NSObject {
         let column = NSStackView()
         column.orientation = .vertical
         column.alignment = .width
-        column.spacing = 7
+        column.spacing = 6
         column.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(column)
         NSLayoutConstraint.activate([
             column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
             column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 11),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -11),
         ])
 
-        column.addArrangedSubview(label(eyebrow(for: provider, model: model), size: 11, color: .secondaryLabelColor, weight: .medium))
+        let eyebrowLabel = label(eyebrow(for: provider, model: model), size: 10.5, color: .secondaryLabelColor, weight: .medium)
+        column.addArrangedSubview(eyebrowLabel)
+        column.setCustomSpacing(2, after: eyebrowLabel)
 
         let title = NSStackView()
         title.orientation = .horizontal
         title.alignment = .centerY
         title.spacing = 7
-        title.addArrangedSubview(logoView(provider.id, size: 18))
+        title.addArrangedSubview(logoView(provider.id, size: 16))
         let name = label(provider.title, size: 15, color: .labelColor, weight: .semibold)
         name.setContentHuggingPriority(.defaultLow, for: .horizontal)
         title.addArrangedSubview(name)
         title.addArrangedSubview(spacer())
-        let percent = label(provider.percent.map(UsageFormat.percent) ?? "—", size: 26, color: .labelColor, weight: .bold)
+        let percent = label(provider.percent.map(UsageFormat.percent) ?? "—", size: 21, color: .labelColor, weight: .bold)
         percent.setContentHuggingPriority(.required, for: .horizontal)
         percent.setContentCompressionResistancePriority(.required, for: .horizontal)
         title.addArrangedSubview(percent)
         column.addArrangedSubview(title)
+        column.setCustomSpacing(9, after: title)
 
-        let meter = MeterView(percent: provider.percent, height: 6)
+        let meter = MeterView(percent: provider.percent, height: 7)
         column.addArrangedSubview(meter)
-        column.setCustomSpacing(12, after: meter)
+        column.setCustomSpacing(9, after: meter)
 
         if provider.percent != nil {
             for window in detailWindows(for: provider, model: model) {
@@ -317,18 +370,13 @@ final class UsagePanelController: NSObject {
         row.spacing = 8
 
         let name = label(window.name, size: 12, color: .secondaryLabelColor, weight: .regular)
-        name.setContentHuggingPriority(.required, for: .horizontal)
-        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        name.setContentHuggingPriority(.defaultLow, for: .horizontal)
         row.addArrangedSubview(name)
+        row.addArrangedSubview(spacer())
 
-        let meter = MeterView(percent: window.percent, height: 4)
-        meter.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        row.addArrangedSubview(meter)
-
-        let percent = label(UsageFormat.percent(window.percent), size: 12, color: .labelColor, weight: .medium)
+        let percent = label(UsageFormat.percent(window.percent), size: 12, color: .labelColor.withAlphaComponent(0.85), weight: .medium)
         percent.alignment = .right
         percent.setContentHuggingPriority(.required, for: .horizontal)
-        percent.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         row.addArrangedSubview(percent)
         return row
     }
@@ -385,7 +433,7 @@ final class UsagePanelController: NSObject {
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
-        row.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 2)
+        row.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 2)
 
         let updated = label(model.updatedText, size: 11, color: .secondaryLabelColor, weight: .regular)
         updated.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -659,6 +707,15 @@ final class UsagePanelController: NSObject {
             self.close()
             return event
         }
+        if let anchorWin = anchorView?.window {
+            let nc = NotificationCenter.default
+            let names: [Notification.Name] = [NSWindow.didMoveNotification, NSWindow.didResizeNotification]
+            anchorObservers = names.map { name in
+                nc.addObserver(forName: name, object: anchorWin, queue: .main) { [weak self] _ in
+                    self?.reposition(animated: true)
+                }
+            }
+        }
     }
 
     private func stopMonitors() {
@@ -666,28 +723,90 @@ final class UsagePanelController: NSObject {
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         outsideMonitor = nil
         localMonitor = nil
+        for obs in anchorObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        anchorObservers.removeAll()
+    }
+}
+
+private final class PopoverArrowView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let w = bounds.width
+        let h = bounds.height
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: 0, y: 0))
+        path.curve(
+            to: NSPoint(x: w / 2, y: h - 1),
+            controlPoint1: NSPoint(x: w * 0.28, y: 0),
+            controlPoint2: NSPoint(x: w * 0.42, y: h - 1)
+        )
+        path.curve(
+            to: NSPoint(x: w, y: 0),
+            controlPoint1: NSPoint(x: w * 0.58, y: h - 1),
+            controlPoint2: NSPoint(x: w * 0.72, y: 0)
+        )
+        path.close()
+
+        NSColor.white.withAlphaComponent(dark ? 0.20 : 0.60).setFill()
+        path.fill()
+
+        let stroke = NSBezierPath()
+        stroke.move(to: NSPoint(x: 0.5, y: 0.5))
+        stroke.curve(
+            to: NSPoint(x: w / 2, y: h - 1),
+            controlPoint1: NSPoint(x: w * 0.28, y: 0.5),
+            controlPoint2: NSPoint(x: w * 0.42, y: h - 1)
+        )
+        stroke.curve(
+            to: NSPoint(x: w - 0.5, y: 0.5),
+            controlPoint1: NSPoint(x: w * 0.58, y: h - 1),
+            controlPoint2: NSPoint(x: w * 0.72, y: 0.5)
+        )
+        NSColor.white.withAlphaComponent(dark ? 0.35 : 0.75).setStroke()
+        stroke.lineWidth = 0.6
+        stroke.stroke()
     }
 }
 
 private final class CardView: NSView {
+    private let sheenLayer = CAGradientLayer()
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = 14
         layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        sheenLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+        sheenLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+        layer?.insertSublayer(sheenLayer, at: 0)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override var wantsUpdateLayer: Bool { true }
 
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sheenLayer.frame = bounds
+        CATransaction.commit()
+    }
+
     override func updateLayer() {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.46).cgColor
-        layer?.borderWidth = 1
+        sheenLayer.colors = [
+            NSColor.white.withAlphaComponent(dark ? 0.16 : 0.54).cgColor,
+            NSColor.white.withAlphaComponent(dark ? 0.06 : 0.30).cgColor,
+        ]
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.borderWidth = 0.75
         layer?.borderColor = (dark
             ? NSColor.white.withAlphaComponent(0.24)
-            : NSColor.black.withAlphaComponent(0.14)).cgColor
+            : NSColor.black.withAlphaComponent(0.11)).cgColor
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -795,20 +914,25 @@ private final class PillButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         if isActive {
             NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.95 : 0.85).setFill()
+            path.fill()
         } else {
-            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : 0.10).setFill()
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : 0.08).setFill()
+            path.fill()
+            NSColor.labelColor.withAlphaComponent(0.14).setStroke()
+            path.lineWidth = 0.5
+            path.stroke()
         }
-        path.fill()
         super.draw(dirtyRect)
     }
 
     override var intrinsicContentSize: NSSize {
         var size = super.intrinsicContentSize
         size.width += 18
-        size.height = 26
+        size.height = 24
         return size
     }
 }

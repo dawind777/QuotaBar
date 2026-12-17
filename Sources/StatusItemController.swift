@@ -313,7 +313,11 @@ final class StatusItemController: NSObject {
     private func render() {
         renderBar()
         if panel.isVisible {
-            panel.render(panelModel())
+            let model = panelModel()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.panel.isVisible else { return }
+                self.panel.render(model)
+            }
         }
     }
 

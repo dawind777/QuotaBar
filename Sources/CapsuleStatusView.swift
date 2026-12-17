@@ -281,11 +281,38 @@ enum CapsuleRenderer {
             xRadius: capsuleRect.height / 2,
             yRadius: capsuleRect.height / 2
         )
-        NSColor.white.withAlphaComponent(emphasized ? 0.18 : 0.11).setFill()
-        capsule.fill()
-        NSColor.white.withAlphaComponent(emphasized ? 0.28 : 0.18).setStroke()
-        capsule.lineWidth = 0.5
+
+        // Tactile glass gradient: brighter frosted sheen at top, deeper translucent body below.
+        let topAlpha: CGFloat = emphasized ? 0.28 : 0.20
+        let bottomAlpha: CGFloat = emphasized ? 0.12 : 0.06
+        if let gradient = NSGradient(
+            starting: NSColor.white.withAlphaComponent(topAlpha),
+            ending: NSColor.white.withAlphaComponent(bottomAlpha)
+        ) {
+            gradient.draw(in: capsule, angle: -90)
+        } else {
+            NSColor.white.withAlphaComponent(bottomAlpha).setFill()
+            capsule.fill()
+        }
+
+        // Specular outer glass rim.
+        NSColor.white.withAlphaComponent(emphasized ? 0.44 : 0.32).setStroke()
+        capsule.lineWidth = 0.6
         capsule.stroke()
+
+        // Delicate inner top highlight for 3D glass depth.
+        let innerRect = capsuleRect.insetBy(dx: 0.75, dy: 0.75)
+        let innerPath = NSBezierPath(
+            roundedRect: innerRect,
+            xRadius: innerRect.height / 2,
+            yRadius: innerRect.height / 2
+        )
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: NSRect(x: innerRect.minX, y: innerRect.midY, width: innerRect.width, height: innerRect.height / 2 + 1)).addClip()
+        NSColor.white.withAlphaComponent(emphasized ? 0.30 : 0.22).setStroke()
+        innerPath.lineWidth = 0.75
+        innerPath.stroke()
+        NSGraphicsContext.restoreGraphicsState()
 
         let content = NSRect(
             x: horizontalBleed + 0.5,
