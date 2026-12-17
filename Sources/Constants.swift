@@ -1,7 +1,8 @@
 import Foundation
 
 enum Constants {
-    static let bundleID = "com.local.grok-usage-bar"
+    static let bundleID = "com.local.quotabar"
+    static let githubRepo = "dawind777/QuotaBar"
 
     /// Public Grok CLI / Grok Build OAuth client (no secret).
     static let oauthClientID = "b1a00492-073a-47ea-816f-4c329264a828"

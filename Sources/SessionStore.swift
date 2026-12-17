@@ -5,7 +5,15 @@ enum SessionStore {
     private static var directoryURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("GrokUsageBar", isDirectory: true)
+        return base.appendingPathComponent("QuotaBar", isDirectory: true)
+    }
+
+    private static var legacyFileURLs: [URL] {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return ["AIUsageBar", "GrokUsageBar"].map {
+            base.appendingPathComponent($0, isDirectory: true).appendingPathComponent("session.json")
+        }
     }
 
     private static var fileURL: URL {
@@ -36,8 +44,17 @@ enum SessionStore {
     }
 
     static func load() -> Session? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        return try? decoder.decode(Session.self, from: data)
+        if let data = try? Data(contentsOf: fileURL),
+           let session = try? decoder.decode(Session.self, from: data) {
+            return session
+        }
+        for url in legacyFileURLs {
+            if let data = try? Data(contentsOf: url),
+               let session = try? decoder.decode(Session.self, from: data) {
+                return session
+            }
+        }
+        return nil
     }
 
     static func delete() {

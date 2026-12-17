@@ -151,19 +151,28 @@ enum CapsuleRenderer {
         var value: String
     }
 
-    private static let barWidth: CGFloat = 22
-    private static let barHeight: CGFloat = 4
+    private static let ringSize: CGFloat = 16
+    private static let ringLineWidth: CGFloat = 1.8
     private static let edgePad: CGFloat = 3
     private static let hPad: CGFloat = 9
-    private static let gap: CGFloat = 4
-    private static let segmentGap: CGFloat = 8
+    private static let gap: CGFloat = 3
+    private static let segmentGap: CGFloat = 12
     static let viewHeight: CGFloat = 22
     private static let height: CGFloat = viewHeight
+    private static let maxCapsuleHeight: CGFloat = 22
 
-    private static var refreshIcon: NSImage? = loadRefreshIcon()
+    private static let refreshPadX: CGFloat = 5
+    private static let refreshHeight: CGFloat = 16
 
-    private static var circleSize: CGFloat {
-        max(12, height - 2 - (edgePad * 2))
+    private static var refreshLabel: String { L10n.t("menu.refresh") }
+
+    private static let refreshTextAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.menuBarFont(ofSize: 10.5),
+        .foregroundColor: NSColor.white,
+    ]
+
+    private static var refreshButtonWidth: CGFloat {
+        ceil((refreshLabel as NSString).size(withAttributes: refreshTextAttrs).width) + refreshPadX * 2
     }
 
     static func contentWidth(segments: [Segment], showRefresh: Bool) -> CGFloat {
@@ -176,21 +185,25 @@ enum CapsuleRenderer {
             if !segment.name.isEmpty {
                 width += ceil((segment.name as NSString).size(withAttributes: nameAttrs).width) + gap
             }
-            width += barWidth + gap
-            width += ceil((segment.value as NSString).size(withAttributes: titleAttrs).width)
+            width += ringSize
         }
-        width += showRefresh ? (gap + circleSize + edgePad) : hPad
+        width += showRefresh ? (segmentGap + refreshButtonWidth + edgePad) : hPad
         return width
     }
 
-    private static let titleAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
-        .foregroundColor: NSColor.labelColor,
+    private static let ringNumberAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 7.0, weight: .semibold),
+        .foregroundColor: NSColor.white,
+    ]
+
+    private static let ringNumberCompactAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 5.8, weight: .semibold),
+        .foregroundColor: NSColor.white,
     ]
 
     private static let nameAttrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.menuBarFont(ofSize: 11),
-        .foregroundColor: NSColor.labelColor.withAlphaComponent(0.72),
+        .foregroundColor: NSColor.white,
     ]
 
     static func make(
@@ -230,11 +243,11 @@ enum CapsuleRenderer {
         let content = NSRect(x: bleed + 0.5, y: 1, width: width - 1, height: canvas.height - 2)
         let refreshRect: NSRect
         if showRefresh {
-            let circleX = content.maxX - edgePad - circleSize
+            let btnX = content.maxX - edgePad - refreshButtonWidth
             refreshRect = NSRect(
-                x: circleX - 3,
+                x: btnX - 2,
                 y: 0,
-                width: canvas.width - (circleX - 3),
+                width: canvas.width - (btnX - 2),
                 height: canvas.height
             )
         } else {
@@ -254,23 +267,31 @@ enum CapsuleRenderer {
         emphasized: Bool,
         horizontalBleed: CGFloat
     ) {
-        let capsuleRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let capsuleHeight = max(18, min(bounds.height - 6, maxCapsuleHeight))
+        let capsuleY = ((bounds.height - capsuleHeight) / 2).rounded()
+        let sideInset = max(horizontalBleed, 3) + 0.5
+        let capsuleRect = NSRect(
+            x: sideInset,
+            y: capsuleY,
+            width: max(0, bounds.width - sideInset * 2),
+            height: capsuleHeight
+        )
         let capsule = NSBezierPath(
             roundedRect: capsuleRect,
             xRadius: capsuleRect.height / 2,
             yRadius: capsuleRect.height / 2
         )
-        NSColor.labelColor.withAlphaComponent(emphasized ? 0.18 : 0.06).setFill()
+        NSColor.white.withAlphaComponent(emphasized ? 0.18 : 0.11).setFill()
         capsule.fill()
-        NSColor.labelColor.withAlphaComponent(emphasized ? 0.22 : 0.08).setStroke()
+        NSColor.white.withAlphaComponent(emphasized ? 0.28 : 0.18).setStroke()
         capsule.lineWidth = 0.5
         capsule.stroke()
 
         let content = NSRect(
             x: horizontalBleed + 0.5,
-            y: 1,
+            y: capsuleRect.minY,
             width: max(0, bounds.width - horizontalBleed * 2 - 1),
-            height: bounds.height - 2
+            height: capsuleRect.height
         )
         var x = content.minX + hPad
         let midY = content.midY
@@ -286,83 +307,87 @@ enum CapsuleRenderer {
                 x += ceil(nameSize.width) + gap
             }
 
-            let barRect = NSRect(x: x, y: midY - barHeight / 2, width: barWidth, height: barHeight)
-            let track = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-            NSColor.labelColor.withAlphaComponent(0.14).setFill()
-            track.fill()
+            let ringRect = NSRect(x: x, y: midY - ringSize / 2, width: ringSize, height: ringSize)
+            let center = NSPoint(x: ringRect.midX, y: ringRect.midY)
+            let radius = (ringSize - ringLineWidth) / 2
 
+            let track = NSBezierPath()
+            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360, clockwise: false)
+            track.lineWidth = ringLineWidth
+            NSColor.white.withAlphaComponent(0.22).setStroke()
+            track.stroke()
+
+            let ringText: String
             if let percent = segment.percent {
                 let clamped = min(100, max(0, percent))
-                let fillWidth = max(barHeight, barRect.width * CGFloat(clamped / 100))
-                let fillRect = NSRect(x: barRect.minX, y: barRect.minY, width: fillWidth, height: barRect.height)
-                let fill = NSBezierPath(roundedRect: fillRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-                ProgressBarImage.fillColor(for: clamped).setFill()
-                fill.fill()
+                if clamped > 0 {
+                    let sweep = max(6, 360 * CGFloat(clamped / 100))
+                    let arc = NSBezierPath()
+                    arc.appendArc(
+                        withCenter: center,
+                        radius: radius,
+                        startAngle: 90,
+                        endAngle: 90 - sweep,
+                        clockwise: true
+                    )
+                    arc.lineWidth = ringLineWidth
+                    arc.lineCapStyle = .round
+                    ProgressBarImage.fillColor(for: clamped).setStroke()
+                    arc.stroke()
+                }
+                ringText = "\(Int(clamped.rounded()))"
+            } else {
+                ringText = "—"
             }
 
-            x = barRect.maxX + gap
-            let titleSize = (segment.value as NSString).size(withAttributes: titleAttrs)
-            (segment.value as NSString).draw(
-                at: NSPoint(x: x, y: midY - titleSize.height / 2 - 0.5),
-                withAttributes: titleAttrs
+            let numAttrs = ringText.count >= 3 ? ringNumberCompactAttrs : ringNumberAttrs
+            let numSize = (ringText as NSString).size(withAttributes: numAttrs)
+            (ringText as NSString).draw(
+                at: NSPoint(x: center.x - numSize.width / 2, y: center.y - numSize.height / 2 - 0.3),
+                withAttributes: numAttrs
             )
-            x += ceil(titleSize.width)
+
+            x = ringRect.maxX
         }
 
         guard showRefresh else { return }
 
-        let circleRect = NSRect(
-            x: content.maxX - edgePad - circleSize,
-            y: content.midY - circleSize / 2,
-            width: circleSize,
-            height: circleSize
+        let btnWidth = refreshButtonWidth
+        let btnRect = NSRect(
+            x: content.maxX - edgePad - btnWidth,
+            y: content.midY - refreshHeight / 2,
+            width: btnWidth,
+            height: refreshHeight
         )
-        let circle = NSBezierPath(ovalIn: circleRect.insetBy(dx: 0.5, dy: 0.5))
+        let btnPath = NSBezierPath(
+            roundedRect: btnRect,
+            xRadius: refreshHeight / 2,
+            yRadius: refreshHeight / 2
+        )
 
         let fillAlpha: CGFloat
-        let strokeAlpha: CGFloat
-        let iconAlpha: CGFloat
+        let textAlpha: CGFloat
         if refreshing {
             fillAlpha = 0.10
-            strokeAlpha = 0.36
-            iconAlpha = 0.85
+            textAlpha = 0.55
         } else if refreshHovered {
-            fillAlpha = 0.18
-            strokeAlpha = 0.55
-            iconAlpha = 1.0
+            fillAlpha = 0.24
+            textAlpha = 1.0
         } else {
-            fillAlpha = 0.06
-            strokeAlpha = 0.32
-            iconAlpha = 1.0
+            fillAlpha = 0.12
+            textAlpha = 0.92
         }
 
-        NSColor.labelColor.withAlphaComponent(fillAlpha).setFill()
-        circle.fill()
-        NSColor.labelColor.withAlphaComponent(strokeAlpha).setStroke()
-        circle.lineWidth = 1
-        circle.stroke()
+        NSColor.white.withAlphaComponent(fillAlpha).setFill()
+        btnPath.fill()
 
-        if let icon = refreshIcon {
-            let inset = max(1.2, circleSize * 0.08)
-            let drawRect = circleRect.insetBy(dx: inset, dy: inset)
-            let tinted = tintedIcon(icon, color: NSColor.labelColor.withAlphaComponent(iconAlpha))
-
-            NSGraphicsContext.saveGraphicsState()
-            let transform = NSAffineTransform()
-            transform.translateX(by: drawRect.midX, yBy: drawRect.midY)
-            transform.rotate(byDegrees: refreshRotationDegrees)
-            transform.translateX(by: -drawRect.midX, yBy: -drawRect.midY)
-            transform.concat()
-            tinted.draw(
-                in: drawRect,
-                from: NSRect(origin: .zero, size: tinted.size),
-                operation: .sourceOver,
-                fraction: 1,
-                respectFlipped: true,
-                hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)]
-            )
-            NSGraphicsContext.restoreGraphicsState()
-        }
+        var attrs = refreshTextAttrs
+        attrs[.foregroundColor] = NSColor.white.withAlphaComponent(textAlpha)
+        let textSize = (refreshLabel as NSString).size(withAttributes: attrs)
+        (refreshLabel as NSString).draw(
+            at: NSPoint(x: btnRect.midX - textSize.width / 2, y: btnRect.midY - textSize.height / 2 - 0.5),
+            withAttributes: attrs
+        )
     }
 
     private static func loadRefreshIcon() -> NSImage? {

@@ -1,50 +1,42 @@
 import AppKit
 import Foundation
+import WebKit
 
-/// Gemini app usage (5-hour and weekly), read from the browser session the user already uses to sign in.
+/// Gemini app usage (5-hour and weekly), fetched silently via a persistent in-app WKWebView.
 enum GeminiUsageClient {
     static let loginURL = URL(string: "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fusage")!
     static let usageURL = URL(string: "https://gemini.google.com/usage")!
 
     static func fetch() -> ProviderReading {
-        var signedOut = false
-        var lastError: String?
-
-        for browser in Browser.allCases {
-            switch browser.readUsage() {
-            case .reading(let reading):
-                return reading
-            case .signedOut:
-                signedOut = true
-            case .unavailable(let message):
-                lastError = message
-            case .skipped:
-                continue
+        switch GeminiWebSession.shared.fetchRawUsage(timeout: 20) {
+        case .payload(let text):
+            if let reading = parse(text) {
+                return reading.percent == nil ? signedOutReading() : reading
             }
-        }
-
-        if signedOut {
+            if looksSignedOut(text) {
+                return signedOutReading()
+            }
+            return .unavailable(
+                id: "gemini",
+                shortName: "Gemini",
+                title: L10n.t("provider.gemini"),
+                detail: L10n.t("error.geminiParse")
+            )
+        case .signedOut:
             return signedOutReading()
+        case .failed(let message):
+            return .unavailable(
+                id: "gemini",
+                shortName: "Gemini",
+                title: L10n.t("provider.gemini"),
+                detail: message
+            )
         }
-        return .unavailable(
-            id: "gemini",
-            shortName: "Gemini",
-            title: L10n.t("provider.gemini"),
-            detail: lastError ?? L10n.t("error.geminiSignIn")
-        )
     }
 
     static func presentLogin(completion: @escaping () -> Void) {
         DispatchQueue.main.async {
-            NSWorkspace.shared.open(loginURL)
-        }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let deadline = Date().addingTimeInterval(120)
-            while Date() < deadline {
-                if fetch().percent != nil { break }
-                Thread.sleep(forTimeInterval: 3)
-            }
-            DispatchQueue.main.async(execute: completion)
+            GeminiWebSession.shared.presentLoginWindow(completion: completion)
         }
     }
 
@@ -156,18 +148,6 @@ enum GeminiUsageClient {
         return 2
     }
 
-    fileprivate static func reading(fromBrowserText raw: String) -> BrowserRead {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text == "NOT_RUNNING" || text == "NO_TAB" { return .skipped }
-        if text.hasPrefix("JS_DISABLED") { return .unavailable(L10n.t("error.geminiBrowserJS")) }
-        if text.hasPrefix("AUTOMATION_DENIED") { return .unavailable(L10n.t("error.geminiBrowserAutomation")) }
-        if let reading = parse(text) {
-            return reading.percent == nil ? .signedOut : .reading(reading)
-        }
-        if looksSignedOut(text) { return .signedOut }
-        return .unavailable(L10n.t("error.geminiParse"))
-    }
-
     private static func looksSignedOut(_ text: String) -> Bool {
         let lower = text.lowercased()
         return lower.contains("unauthenticated")
@@ -185,119 +165,260 @@ enum GeminiUsageClient {
     }
 }
 
-private enum BrowserRead {
-    case reading(ProviderReading)
+private enum WebFetchResult {
+    case payload(String)
     case signedOut
-    case unavailable(String)
-    case skipped
+    case failed(String)
 }
 
-private enum Browser: CaseIterable {
-    case chrome
-    case safari
+private final class GeminiWebSession: NSObject, WKNavigationDelegate, NSWindowDelegate {
+    static let shared = GeminiWebSession()
 
-    func readUsage() -> BrowserRead {
-        switch self {
-        case .chrome: return readChrome()
-        case .safari: return readSafari()
-        }
-    }
+    private static let safariUserAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
-    private func readChrome() -> BrowserRead {
-        let script = """
-        tell application "Google Chrome"
-          if not running then return "NOT_RUNNING"
-          set foundTab to missing value
-          repeat with w in windows
-            repeat with t in tabs of w
-              if URL of t contains "gemini.google.com" then
-                set foundTab to t
-                exit repeat
-              end if
-            end repeat
-            if foundTab is not missing value then exit repeat
-          end repeat
-          set openedTab to false
-          if foundTab is missing value then
-            if (count of windows) is 0 then return "NO_TAB"
-            tell window 1
-              set foundTab to make new tab with properties {URL:"https://gemini.google.com/usage"}
-            end tell
-            set openedTab to true
-            repeat 20 times
-              delay 0.4
-              if URL of foundTab contains "gemini.google.com" then exit repeat
-            end repeat
-          end if
-          try
-            set payload to execute foundTab javascript "\(Self.javascript)"
-          on error errMsg
-            if openedTab then close foundTab
-            return "JS_DISABLED " & errMsg
-          end try
-          if openedTab then close foundTab
-          return payload
-        end tell
-        """
-        return run(script)
-    }
-
-    private func readSafari() -> BrowserRead {
-        let script = """
-        tell application "Safari"
-          if not running then return "NOT_RUNNING"
-          set foundTab to missing value
-          repeat with w in windows
-            repeat with t in tabs of w
-              if URL of t contains "gemini.google.com" then
-                set foundTab to t
-                exit repeat
-              end if
-            end repeat
-            if foundTab is not missing value then exit repeat
-          end repeat
-          if foundTab is missing value then return "NO_TAB"
-          try
-            set payload to do JavaScript "\(Self.javascript)" in foundTab
-          on error errMsg
-            return "JS_DISABLED " & errMsg
-          end try
-          return payload
-        end tell
-        """
-        return run(script)
-    }
-
-    private func run(_ script: String) -> BrowserRead {
-        do {
-            let result = try CommandRunner.run(
-                "/usr/bin/osascript",
-                arguments: ["-e", script],
-                timeout: 20,
-                allowBrowser: true
-            )
-            let combined = (result.stdout + "\n" + result.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
-            if result.status != 0 {
-                let lower = combined.lowercased()
-                if lower.contains("not allowed") || lower.contains("10004") || lower.contains("erraeeventnotpermitted") {
-                    return .unavailable(L10n.t("error.geminiBrowserAutomation"))
-                }
-                if lower.contains("javascript") {
-                    return .unavailable(L10n.t("error.geminiBrowserJS"))
-                }
-                if combined.contains("NOT_RUNNING") || lower.contains("application isn't running") {
-                    return .skipped
-                }
-                return .unavailable(L10n.t("error.geminiRead"))
-            }
-            return GeminiUsageClient.reading(fromBrowserText: result.stdout)
-        } catch {
-            return .unavailable(error.localizedDescription)
-        }
-    }
-
-    /// Synchronous usage query. AppleScript returns the page result only after this finishes.
-    private static let javascript = """
-    (() => { const signature = '2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg='; const variables = {g1Request:{entrypoints:['GEMINI_USAGE_SETTINGS_UPGRADE_BANNER']},workspaceRequest:{recommendationsForSurfaceRequests:[]},includeUsageLimits:true}; const url = '/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature=' + encodeURIComponent(signature) + '&variables=' + encodeURIComponent(JSON.stringify(variables)); const xhr = new XMLHttpRequest(); xhr.open('GET', url, false); xhr.withCredentials = true; xhr.send(null); return xhr.responseText || ''; })()
+    private static let queryJS = """
+    (() => {
+        const signature = '2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=';
+        const variables = {
+            g1Request: { entrypoints: ['GEMINI_USAGE_SETTINGS_UPGRADE_BANNER'] },
+            workspaceRequest: { recommendationsForSurfaceRequests: [] },
+            includeUsageLimits: true
+        };
+        const url = '/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature='
+            + encodeURIComponent(signature)
+            + '&variables=' + encodeURIComponent(JSON.stringify(variables));
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', url, false);
+        xhr.withCredentials = true;
+        xhr.send(null);
+        return xhr.responseText || '';
+    })()
     """
+
+    private var hiddenWebView: WKWebView?
+    private var pendingFetchCompletion: ((WebFetchResult) -> Void)?
+
+    private var loginWindow: NSWindow?
+    private var loginWebView: WKWebView?
+    private var loginHostLabel: NSTextField?
+    private var loginCompletion: (() -> Void)?
+
+    private func makeWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
+        webView.customUserAgent = Self.safariUserAgent
+        return webView
+    }
+
+    func fetchRawUsage(timeout: TimeInterval) -> WebFetchResult {
+        let semaphore = DispatchSemaphore(value: 0)
+        var outcome: WebFetchResult = .failed(L10n.t("error.geminiRead"))
+        var completed = false
+
+        let finish: (WebFetchResult) -> Void = { result in
+            guard !completed else { return }
+            completed = true
+            outcome = result
+            semaphore.signal()
+        }
+
+        DispatchQueue.main.async {
+            let webView: WKWebView
+            if let existing = self.hiddenWebView {
+                webView = existing
+            } else {
+                webView = self.makeWebView()
+                webView.navigationDelegate = self
+                self.hiddenWebView = webView
+            }
+
+            if let host = webView.url?.host?.lowercased(), host.contains("gemini.google.com") {
+                self.evaluateQuery(in: webView, completion: finish)
+            } else {
+                self.pendingFetchCompletion = finish
+                webView.load(URLRequest(url: GeminiUsageClient.usageURL))
+            }
+        }
+
+        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
+            DispatchQueue.main.async {
+                self.pendingFetchCompletion = nil
+            }
+            return .failed(L10n.t("error.geminiRead"))
+        }
+        return outcome
+    }
+
+    private func evaluateQuery(in webView: WKWebView, completion: @escaping (WebFetchResult) -> Void) {
+        webView.evaluateJavaScript(Self.queryJS) { result, error in
+            if let text = result as? String, !text.isEmpty {
+                completion(.payload(text))
+            } else if let error {
+                completion(.failed(error.localizedDescription))
+            } else {
+                completion(.failed(L10n.t("error.geminiRead")))
+            }
+        }
+    }
+
+    func presentLoginWindow(completion: @escaping () -> Void) {
+        loginCompletion = completion
+        if let existing = loginWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 710),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "accounts.google.com"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 710))
+        container.autoresizingMask = [.width, .height]
+
+        let header = NSView()
+        header.wantsLayer = true
+        header.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let hostLabel = NSTextField(labelWithString: "🔒 accounts.google.com")
+        hostLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+        hostLabel.textColor = .labelColor
+        hostLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let noticeLabel = NSTextField(labelWithString: L10n.t("gemini.loginNotice"))
+        noticeLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        noticeLabel.textColor = .secondaryLabelColor
+        noticeLabel.lineBreakMode = .byWordWrapping
+        noticeLabel.maximumNumberOfLines = 2
+        noticeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+
+        header.addSubview(hostLabel)
+        header.addSubview(noticeLabel)
+        header.addSubview(divider)
+
+        let webView = makeWebView()
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.navigationDelegate = self
+
+        container.addSubview(header)
+        container.addSubview(webView)
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: container.topAnchor),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+
+            hostLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 10),
+            hostLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 14),
+            hostLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -14),
+
+            noticeLabel.topAnchor.constraint(equalTo: hostLabel.bottomAnchor, constant: 4),
+            noticeLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 14),
+            noticeLabel.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -14),
+            noticeLabel.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -10),
+
+            divider.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            divider.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+
+            webView.topAnchor.constraint(equalTo: header.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+
+        window.contentView = container
+        loginWindow = window
+        loginWebView = webView
+        loginHostLabel = hostLabel
+
+        webView.load(URLRequest(url: GeminiUsageClient.loginURL))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func updateLoginHost(for webView: WKWebView) {
+        guard webView === loginWebView, let host = webView.url?.host, !host.isEmpty else { return }
+        let scheme = webView.url?.scheme?.lowercased() == "https" ? "🔒 " : ""
+        loginHostLabel?.stringValue = "\(scheme)\(host)"
+        loginWindow?.title = host
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        updateLoginHost(for: webView)
+    }
+
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        updateLoginHost(for: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        updateLoginHost(for: webView)
+        let host = webView.url?.host?.lowercased() ?? ""
+
+        if webView === hiddenWebView, let finish = pendingFetchCompletion {
+            pendingFetchCompletion = nil
+            if host.contains("accounts.google.com") {
+                finish(.signedOut)
+            } else if host.contains("gemini.google.com") {
+                evaluateQuery(in: webView, completion: finish)
+            } else {
+                finish(.signedOut)
+            }
+            return
+        }
+
+        if webView === loginWebView, host.contains("gemini.google.com") {
+            // Reset hiddenWebView so the next silent fetch reloads with the fresh session.
+            hiddenWebView = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.closeLoginWindow()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleLoadFailure(webView, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleLoadFailure(webView, error: error)
+    }
+
+    private func handleLoadFailure(_ webView: WKWebView, error: Error) {
+        guard webView === hiddenWebView, let finish = pendingFetchCompletion else { return }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
+        pendingFetchCompletion = nil
+        finish(.failed(error.localizedDescription))
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === loginWindow else { return }
+        let cb = loginCompletion
+        loginCompletion = nil
+        loginWindow = nil
+        loginWebView = nil
+        loginHostLabel = nil
+        cb?()
+    }
+
+    private func closeLoginWindow() {
+        guard let window = loginWindow else { return }
+        window.close()
+    }
 }

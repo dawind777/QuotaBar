@@ -1,8 +1,8 @@
-APP_NAME := Grok Usage Bar
-BIN_NAME := GrokUsageBar
-BUNDLE_ID := com.local.grok-usage-bar
+APP_NAME := QuotaBar
+BIN_NAME := QuotaBar
+BUNDLE_ID := com.local.quotabar
 BUILD_DIR := build
-APP_DIR := $(BUILD_DIR)/GrokUsageBar.app
+APP_DIR := $(BUILD_DIR)/QuotaBar.app
 MACOS_DIR := $(APP_DIR)/Contents/MacOS
 RES_DIR := $(APP_DIR)/Contents/Resources
 INSTALL_DIR := $(HOME)/Applications
@@ -10,9 +10,9 @@ SDK := $(shell xcrun --show-sdk-path)
 MIN_OS := 12.0
 ARCH := $(shell uname -m)
 SOURCES := $(wildcard Sources/*.swift)
-FRAMEWORKS := -framework AppKit -framework Foundation -framework Security -framework CryptoKit
+FRAMEWORKS := -framework AppKit -framework Foundation -framework Security -framework CryptoKit -framework WebKit
 
-.PHONY: all app run install uninstall clean
+.PHONY: all app run install uninstall release clean
 
 all: app
 
@@ -47,6 +47,11 @@ install: app
 uninstall:
 	rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"
 	@echo "Removed $(INSTALL_DIR)/$(APP_NAME).app"
+
+release: app
+	rm -f "$(BUILD_DIR)/$(BIN_NAME).zip"
+	ditto -c -k --sequesterRsrc --keepParent "$(APP_DIR)" "$(BUILD_DIR)/$(BIN_NAME).zip"
+	@echo "Packaged $(BUILD_DIR)/$(BIN_NAME).zip"
 
 clean:
 	rm -rf "$(BUILD_DIR)"

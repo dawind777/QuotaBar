@@ -10,13 +10,13 @@
 		<string>en</string>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>GrokUsageBar</string>
+	<string>QuotaBar</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.local.grok-usage-bar</string>
+	<string>com.local.quotabar</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Grok Usage Bar</string>
+	<string>QuotaBar</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>

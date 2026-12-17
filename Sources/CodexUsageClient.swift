@@ -69,8 +69,8 @@ enum CodexUsageClient {
             "method": "initialize",
             "params": [
                 "clientInfo": [
-                    "name": "grok-usage-bar",
-                    "title": "Grok Usage Bar",
+                    "name": "quotabar",
+                    "title": "QuotaBar",
                     "version": "1.0.0",
                 ],
             ],

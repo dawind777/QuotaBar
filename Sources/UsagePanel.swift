@@ -18,6 +18,7 @@ final class UsagePanelController: NSObject {
     var onQuit: (() -> Void)?
     var onSignInGrok: (() -> Void)?
     var onSignInGemini: (() -> Void)?
+    var onSettingsChanged: (() -> Void)?
     var onVisibilityChange: (() -> Void)?
 
     private let panel: NSPanel
@@ -26,8 +27,11 @@ final class UsagePanelController: NSObject {
     private var outsideMonitor: Any?
     private var localMonitor: Any?
     private weak var anchorView: NSView?
+    private var showSettings = false
+    private var lastModel: UsagePanelModel?
+    private var updateState: UpdateState = .idle
 
-    private let panelWidth: CGFloat = 336
+    private let panelWidth: CGFloat = 352
 
     var isVisible: Bool { panel.isVisible }
 
@@ -57,13 +61,18 @@ final class UsagePanelController: NSObject {
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
         ])
 
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.style = .regular
+            glass.style = .clear
             glass.cornerRadius = 22
+            glass.tintColor = NSColor.white.withAlphaComponent(0.10)
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = 22
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.borderWidth = 0.5
+            glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
             if #available(macOS 27.0, *) {
                 glass.effectIsInteractive = true
             }
@@ -71,12 +80,14 @@ final class UsagePanelController: NSObject {
             panel.contentView = glass
         } else {
             let effect = NSVisualEffectView()
-            effect.material = .popover
+            effect.material = .hudWindow
             effect.state = .active
             effect.blendingMode = .behindWindow
             effect.wantsLayer = true
             effect.layer?.cornerRadius = 22
             effect.layer?.masksToBounds = true
+            effect.layer?.borderWidth = 0.5
+            effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
             content.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(content)
             NSLayoutConstraint.activate([
@@ -97,60 +108,116 @@ final class UsagePanelController: NSObject {
         }
     }
 
+    private var isClosing = false
+
     func show(relativeTo view: NSView, model: UsagePanelModel) {
+        isClosing = false
         anchorView = view
-        render(model)
-        position(relativeTo: view)
+        let targetFrame = rebuildAndComputeFrame(model)
+        var startFrame = targetFrame
+        startFrame.origin.y += 6
+        panel.setFrame(startFrame, display: false)
+        panel.alphaValue = 0
         panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrame(targetFrame, display: true)
+        }
         startMonitors()
         onVisibilityChange?()
     }
 
     func close() {
-        panel.orderOut(nil)
+        guard panel.isVisible, !isClosing else { return }
+        isClosing = true
         stopMonitors()
-        onVisibilityChange?()
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, self.isClosing else { return }
+            self.isClosing = false
+            self.panel.orderOut(nil)
+            self.panel.alphaValue = 1
+            self.onVisibilityChange?()
+        })
     }
 
-    func render(_ model: UsagePanelModel) {
+    func render(_ model: UsagePanelModel, animated: Bool = true) {
+        let wasShowingSettings = settingsCardView != nil
+        let targetFrame = rebuildAndComputeFrame(model)
+        if animated && panel.isVisible {
+            if !wasShowingSettings, let settingsView = settingsCardView {
+                settingsView.alphaValue = 0
+            }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(targetFrame, display: true)
+                if !wasShowingSettings, let settingsView = settingsCardView {
+                    settingsView.animator().alphaValue = 1
+                }
+            }
+        } else {
+            panel.setFrame(targetFrame, display: true)
+        }
+    }
+
+    private weak var settingsCardView: NSView?
+
+    private func rebuildAndComputeFrame(_ model: UsagePanelModel) -> NSRect {
+        lastModel = model
+        settingsCardView = nil
         stack.arrangedSubviews.forEach {
             stack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        stack.addArrangedSubview(card(for: model.board.grok, model: model))
-        stack.addArrangedSubview(card(for: model.board.codex, model: model))
-        stack.addArrangedSubview(card(for: model.board.gemini, model: model))
+        for provider in model.board.providers where Preferences.isProviderVisible(provider.id) {
+            stack.addArrangedSubview(card(for: provider, model: model))
+        }
+        if showSettings {
+            let sCard = settingsCard()
+            settingsCardView = sCard
+            stack.addArrangedSubview(sCard)
+        }
         stack.addArrangedSubview(footer(model))
         for view in stack.arrangedSubviews {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
-        panel.contentView?.layoutSubtreeIfNeeded()
+        // Force layout at exact panelWidth so fittingSize.height is accurate.
+        content.frame = NSRect(x: 0, y: 0, width: panelWidth, height: 1000)
+        content.layoutSubtreeIfNeeded()
         let height = ceil(stack.fittingSize.height) + 20
+        return targetFrame(forHeight: height)
+    }
+
+    private func targetFrame(forHeight height: CGFloat) -> NSRect {
+        if let view = anchorView, let window = view.window {
+            let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
+            var frame = NSRect(
+                x: (rect.midX - panelWidth / 2).rounded(),
+                y: rect.minY - height - 6,
+                width: panelWidth,
+                height: height
+            )
+            if let screen = window.screen ?? NSScreen.main {
+                let visible = screen.visibleFrame
+                frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
+                if frame.origin.y < visible.minY + 8 {
+                    frame.origin.y = rect.maxY + 6
+                }
+            }
+            return frame
+        }
         var frame = panel.frame
         let top = frame.maxY
         frame.size = NSSize(width: panelWidth, height: height)
         frame.origin.y = top - height
-        panel.setFrame(frame, display: true)
-        if let anchorView, panel.isVisible {
-            position(relativeTo: anchorView)
-        }
-    }
-
-    private func position(relativeTo view: NSView) {
-        guard let window = view.window else { return }
-        let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-        var frame = panel.frame
-        frame.origin.x = rect.maxX - frame.width
-        frame.origin.y = rect.minY - frame.height - 6
-        if let screen = window.screen ?? NSScreen.main {
-            let visible = screen.visibleFrame
-            frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
-            if frame.origin.y < visible.minY + 8 {
-                frame.origin.y = rect.maxY + 6
-            }
-        }
-        panel.setFrame(frame, display: true)
+        return frame
     }
 
     private func card(for provider: ProviderReading, model: UsagePanelModel) -> NSView {
@@ -185,7 +252,9 @@ final class UsagePanelController: NSObject {
         title.addArrangedSubview(percent)
         column.addArrangedSubview(title)
 
-        column.addArrangedSubview(MeterView(percent: provider.percent, height: 6))
+        let meter = MeterView(percent: provider.percent, height: 6)
+        column.addArrangedSubview(meter)
+        column.setCustomSpacing(12, after: meter)
 
         if provider.percent != nil {
             for window in detailWindows(for: provider, model: model) {
@@ -219,17 +288,13 @@ final class UsagePanelController: NSObject {
         case "grok":
             return model.grokPeriodLabel ?? provider.windows.first?.name ?? L10n.t("window.current")
         case "codex":
-            let window = tightestWindow(provider)?.name ?? L10n.t("window.monthly")
             if let plan = planName(provider.detail) {
-                return "\(window) · \(plan)"
+                return plan
             }
-            return window
+            return tightestWindow(provider)?.name ?? L10n.t("window.monthly")
         case "gemini":
-            if provider.windows.count > 1 {
-                if let plan = planName(provider.detail) {
-                    return "\(L10n.t("panel.tightest")) · \(plan)"
-                }
-                return L10n.t("panel.tightest")
+            if let plan = planName(provider.detail) {
+                return plan
             }
             return provider.windows.first?.name ?? provider.title
         default:
@@ -331,9 +396,187 @@ final class UsagePanelController: NSObject {
         let refresh = pill(refreshTitle, action: #selector(refresh))
         refresh.isEnabled = !model.refreshing
         row.addArrangedSubview(refresh)
-        row.addArrangedSubview(pill(L10n.t("menu.usagePage"), action: #selector(openUsage)))
+        row.addArrangedSubview(pill(L10n.t("menu.settings"), action: #selector(toggleSettings), active: showSettings))
         row.addArrangedSubview(pill(L10n.t("menu.quitShort"), action: #selector(quit)))
         return row
+    }
+
+    private func settingsCard() -> NSView {
+        let card = CardView()
+        let column = NSStackView()
+        column.orientation = .vertical
+        column.alignment = .width
+        column.spacing = 10
+        column.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+        ])
+
+        // Auto-refresh toggle
+        let autoRow = NSStackView()
+        autoRow.orientation = .horizontal
+        autoRow.alignment = .centerY
+        autoRow.addArrangedSubview(label(L10n.t("settings.autoRefresh"), size: 12, color: .labelColor, weight: .medium))
+        autoRow.addArrangedSubview(spacer())
+        let toggle = AccentSwitch(isOn: Preferences.autoRefreshEnabled) { [weak self] isOn in
+            Preferences.autoRefreshEnabled = isOn
+            self?.onSettingsChanged?()
+        }
+        autoRow.addArrangedSubview(toggle)
+        column.addArrangedSubview(autoRow)
+
+        // Refresh interval
+        if Preferences.autoRefreshEnabled {
+            let intervalRow = NSStackView()
+            intervalRow.orientation = .horizontal
+            intervalRow.alignment = .centerY
+            intervalRow.spacing = 6
+            intervalRow.addArrangedSubview(label(L10n.t("settings.interval"), size: 12, color: .secondaryLabelColor, weight: .regular))
+            intervalRow.addArrangedSubview(spacer())
+            for minutes in Preferences.intervalOptions {
+                let active = (minutes == Preferences.refreshIntervalMinutes)
+                let btn = pill(L10n.t("settings.intervalOption", minutes), action: #selector(intervalButtonTapped(_:)), active: active)
+                btn.tag = minutes
+                intervalRow.addArrangedSubview(btn)
+            }
+            column.addArrangedSubview(intervalRow)
+        }
+
+        // Visible providers
+        let providersRow = NSStackView()
+        providersRow.orientation = .horizontal
+        providersRow.alignment = .centerY
+        providersRow.spacing = 6
+        providersRow.addArrangedSubview(label(L10n.t("settings.providers"), size: 12, color: .secondaryLabelColor, weight: .regular))
+        providersRow.addArrangedSubview(spacer())
+        let providerItems: [(id: String, name: String)] = [
+            ("grok", "Grok"),
+            ("codex", "Codex"),
+            ("gemini", "Gemini"),
+        ]
+        for item in providerItems {
+            let visible = Preferences.isProviderVisible(item.id)
+            let btn = pill(item.name, action: #selector(toggleProvider(_:)), active: visible)
+            btn.identifier = NSUserInterfaceItemIdentifier(item.id)
+            providersRow.addArrangedSubview(btn)
+        }
+        column.addArrangedSubview(providersRow)
+
+        // Language
+        let langRow = NSStackView()
+        langRow.orientation = .horizontal
+        langRow.alignment = .centerY
+        langRow.spacing = 6
+        langRow.addArrangedSubview(label(L10n.t("settings.language"), size: 12, color: .secondaryLabelColor, weight: .regular))
+        langRow.addArrangedSubview(spacer())
+        let currentLang = Preferences.languageCode
+        let zhBtn = pill("中文", action: #selector(selectLanguage(_:)), active: currentLang == "zh-Hans")
+        zhBtn.identifier = NSUserInterfaceItemIdentifier("zh-Hans")
+        let enBtn = pill("EN", action: #selector(selectLanguage(_:)), active: currentLang == "en")
+        enBtn.identifier = NSUserInterfaceItemIdentifier("en")
+        langRow.addArrangedSubview(zhBtn)
+        langRow.addArrangedSubview(enBtn)
+        column.addArrangedSubview(langRow)
+
+        // Website
+        let siteRow = NSStackView()
+        siteRow.orientation = .horizontal
+        siteRow.alignment = .centerY
+        siteRow.addArrangedSubview(label(L10n.t("settings.website"), size: 12, color: .secondaryLabelColor, weight: .regular))
+        siteRow.addArrangedSubview(spacer())
+        siteRow.addArrangedSubview(linkButton("crescentarc.cc ↗", action: #selector(openWebsite)))
+        column.addArrangedSubview(siteRow)
+
+        // Version & one-click update
+        let versionRow = NSStackView()
+        versionRow.orientation = .horizontal
+        versionRow.alignment = .centerY
+        versionRow.addArrangedSubview(label("\(L10n.t("settings.version")) v\(Updater.currentVersion)", size: 12, color: .secondaryLabelColor, weight: .regular))
+        versionRow.addArrangedSubview(spacer())
+        switch updateState {
+        case .idle:
+            versionRow.addArrangedSubview(pill(L10n.t("update.check"), action: #selector(checkUpdates)))
+        case .checking:
+            let btn = pill(L10n.t("update.checking"), action: #selector(checkUpdates))
+            btn.isEnabled = false
+            versionRow.addArrangedSubview(btn)
+        case .upToDate:
+            versionRow.addArrangedSubview(pill(L10n.t("update.upToDate"), action: #selector(checkUpdates)))
+        case .available(let release):
+            versionRow.addArrangedSubview(pill(L10n.t("update.install", release.version), action: #selector(installUpdate), active: true))
+        case .installing:
+            let btn = pill(L10n.t("update.installing"), action: #selector(installUpdate), active: true)
+            btn.isEnabled = false
+            versionRow.addArrangedSubview(btn)
+        case .failed:
+            versionRow.addArrangedSubview(pill(L10n.t("update.failed"), action: #selector(checkUpdates)))
+        }
+        column.addArrangedSubview(versionRow)
+
+        for view in column.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        return card
+    }
+
+    @objc private func toggleSettings() {
+        showSettings.toggle()
+        if let lastModel {
+            render(lastModel)
+        }
+    }
+
+    @objc private func intervalButtonTapped(_ sender: NSButton) {
+        Preferences.refreshIntervalMinutes = sender.tag
+        onSettingsChanged?()
+    }
+
+    @objc private func toggleProvider(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        if Preferences.toggleProvider(id) {
+            onSettingsChanged?()
+        }
+    }
+
+    @objc private func selectLanguage(_ sender: NSButton) {
+        guard let code = sender.identifier?.rawValue else { return }
+        Preferences.languageCode = code
+        onSettingsChanged?()
+    }
+
+    @objc private func openWebsite() {
+        if let url = URL(string: "https://crescentarc.cc/") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func checkUpdates() {
+        updateState = .checking
+        if let lastModel { render(lastModel, animated: false) }
+        Updater.check { [weak self] state in
+            guard let self else { return }
+            self.updateState = state
+            if let lastModel = self.lastModel, self.panel.isVisible {
+                self.render(lastModel, animated: false)
+            }
+        }
+    }
+
+    @objc private func installUpdate() {
+        guard case .available(let release) = updateState else { return }
+        updateState = .installing
+        if let lastModel { render(lastModel, animated: false) }
+        Updater.install(release) { [weak self] message in
+            guard let self else { return }
+            self.updateState = .failed(message)
+            if let lastModel = self.lastModel, self.panel.isVisible {
+                self.render(lastModel, animated: false)
+            }
+        }
     }
 
     private func tightestWindow(_ provider: ProviderReading) -> QuotaWindow? {
@@ -374,12 +617,13 @@ final class UsagePanelController: NSObject {
         return field
     }
 
-    private func pill(_ title: String, action: Selector) -> NSButton {
+    private func pill(_ title: String, action: Selector, active: Bool = false) -> NSButton {
         let button = PillButton(title: title, target: self, action: action)
+        button.isActive = active
         button.bezelStyle = .inline
         button.isBordered = false
         button.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        button.contentTintColor = .labelColor
+        button.contentTintColor = active ? .white : .labelColor
         button.setContentHuggingPriority(.required, for: .horizontal)
         return button
     }
@@ -439,9 +683,11 @@ private final class CardView: NSView {
 
     override func updateLayer() {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.52).cgColor
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.72).cgColor
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.46).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = (dark
+            ? NSColor.white.withAlphaComponent(0.24)
+            : NSColor.black.withAlphaComponent(0.14)).cgColor
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -486,10 +732,75 @@ private final class MeterView: NSView {
     }
 }
 
+private final class AccentSwitch: NSControl {
+    var isOn: Bool {
+        didSet { updateAppearance(animated: true) }
+    }
+    private let onToggle: (Bool) -> Void
+    private let trackLayer = CALayer()
+    private let knobLayer = CALayer()
+
+    init(isOn: Bool, onToggle: @escaping (Bool) -> Void) {
+        self.isOn = isOn
+        self.onToggle = onToggle
+        super.init(frame: NSRect(x: 0, y: 0, width: 34, height: 19))
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 19),
+        ])
+
+        trackLayer.frame = NSRect(x: 0, y: 0, width: 34, height: 19)
+        trackLayer.cornerRadius = 9.5
+        layer?.addSublayer(trackLayer)
+
+        knobLayer.cornerRadius = 7.5
+        knobLayer.backgroundColor = NSColor.white.cgColor
+        knobLayer.shadowColor = NSColor.black.cgColor
+        knobLayer.shadowOpacity = 0.18
+        knobLayer.shadowRadius = 1.5
+        knobLayer.shadowOffset = CGSize(width: 0, height: -0.5)
+        layer?.addSublayer(knobLayer)
+
+        updateAppearance(animated: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 34, height: 19) }
+
+    override func mouseDown(with event: NSEvent) {
+        isOn.toggle()
+        onToggle(isOn)
+    }
+
+    private func updateAppearance(animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.16)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        trackLayer.backgroundColor = (isOn
+            ? NSColor.controlAccentColor
+            : NSColor.labelColor.withAlphaComponent(0.20)).cgColor
+        let knobX: CGFloat = isOn ? 17 : 2
+        knobLayer.frame = CGRect(x: knobX, y: 2, width: 15, height: 15)
+        CATransaction.commit()
+    }
+}
+
 private final class PillButton: NSButton {
+    var isActive = false {
+        didSet { needsDisplay = true }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : 0.10).setFill()
+        if isActive {
+            NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.95 : 0.85).setFill()
+        } else {
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : 0.10).setFill()
+        }
         path.fill()
         super.draw(dirtyRect)
     }

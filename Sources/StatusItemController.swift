@@ -88,6 +88,18 @@ final class StatusItemController: NSObject {
         panel.onQuit = { NSApp.terminate(nil) }
         panel.onSignInGrok = { [weak self] in self?.signInGrok() }
         panel.onSignInGemini = { [weak self] in self?.signInGemini() }
+        panel.onSettingsChanged = { [weak self] in
+            guard let self else { return }
+            self.startTimer()
+            self.render()
+            // If a newly enabled provider has never been fetched, refresh it.
+            let needsFetch = self.board.providers.contains {
+                Preferences.isProviderVisible($0.id) && $0.fetchedAt == nil
+            }
+            if needsFetch {
+                self.refreshAsync()
+            }
+        }
         panel.onVisibilityChange = { [weak self] in
             guard let self else { return }
             if !self.panel.isVisible {
@@ -106,7 +118,9 @@ final class StatusItemController: NSObject {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Constants.refreshInterval, repeats: true) { [weak self] _ in
+        timer = nil
+        guard Preferences.autoRefreshEnabled else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: Preferences.refreshInterval, repeats: true) { [weak self] _ in
             self?.refreshAsync()
         }
         if let timer {
@@ -158,40 +172,53 @@ final class StatusItemController: NSObject {
         }
         isRefreshing = true
         fetchFinished = false
-        spinFinished = false
+        spinFinished = true
         refreshHovered = false
         barView.refreshHovered = false
         barView.isRefreshing = true
-        startSpinAnimation()
         renderBar()
         if panel.isVisible {
             panel.render(panelModel())
         }
 
+        let fetchGrokEnabled = Preferences.isProviderVisible("grok")
+        let fetchCodexEnabled = Preferences.isProviderVisible("codex")
+        let fetchGeminiEnabled = Preferences.isProviderVisible("gemini")
+        let existingBoard = board
+        let existingGrok = grokReading
+
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let grok = Self.fetchGrok()
             let group = DispatchGroup()
-            var codex = ProviderReading.unavailable(
-                id: "codex", shortName: "Codex", title: L10n.t("provider.codex"), detail: L10n.t("status.refreshing")
-            )
-            var gemini = ProviderReading.unavailable(
-                id: "gemini", shortName: "Gemini", title: L10n.t("provider.gemini"), detail: L10n.t("status.refreshing")
-            )
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                codex = CodexUsageClient.fetch()
-                group.leave()
+            var grokResult: (provider: ProviderReading, reading: UsageReading?) = (existingBoard.grok, existingGrok)
+            var codex = existingBoard.codex
+            var gemini = existingBoard.gemini
+
+            if fetchGrokEnabled {
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    grokResult = Self.fetchGrok()
+                    group.leave()
+                }
             }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                gemini = GeminiUsageClient.fetch()
-                group.leave()
+            if fetchCodexEnabled {
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    codex = CodexUsageClient.fetch()
+                    group.leave()
+                }
+            }
+            if fetchGeminiEnabled {
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    gemini = GeminiUsageClient.fetch()
+                    group.leave()
+                }
             }
             group.wait()
 
             DispatchQueue.main.async {
-                self?.grokReading = grok.reading
-                self?.board = UsageBoard(grok: grok.provider, codex: codex, gemini: gemini)
+                self?.grokReading = grokResult.reading
+                self?.board = UsageBoard(grok: grokResult.provider, codex: codex, gemini: gemini)
                 self?.fetchFinished = true
                 self?.maybeFinishRefresh()
             }
@@ -313,14 +340,15 @@ final class StatusItemController: NSObject {
     }
 
     private func renderBar() {
-        let segments = board.providers.map { provider in
+        let visibleProviders = board.providers.filter { Preferences.isProviderVisible($0.id) }
+        let segments = visibleProviders.map { provider in
             CapsuleRenderer.Segment(
                 name: provider.shortName,
                 percent: provider.percent,
                 value: provider.percent.map(UsageFormat.percent) ?? "—"
             )
         }
-        let contentWidth = CapsuleRenderer.contentWidth(segments: segments, showRefresh: true)
+        let contentWidth = CapsuleRenderer.contentWidth(segments: segments, showRefresh: false)
         statusItem.length = contentWidth
         barView.clipsToBounds = false
         barView.superview?.clipsToBounds = false
@@ -335,7 +363,7 @@ final class StatusItemController: NSObject {
         let bleed = max(0, (canvas.width - contentWidth) / 2)
         let snapshot = CapsuleRenderer.make(
             segments: segments,
-            showRefresh: true,
+            showRefresh: false,
             refreshing: isRefreshing,
             refreshHovered: refreshHovered && !isRefreshing,
             refreshRotationDegrees: spinDegrees,

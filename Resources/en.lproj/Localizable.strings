@@ -5,7 +5,7 @@
 "menu.refresh" = "Refresh";
 "menu.refreshing" = "Refreshing…";
 "menu.signOutGrok" = "Sign Out of Grok";
-"menu.quit" = "Quit Grok Usage Bar";
+"menu.quit" = "Quit QuotaBar";
 "menu.usagePage" = "Usage";
 "menu.quitShort" = "Quit";
 "panel.tightest" = "Tightest";
@@ -79,8 +79,24 @@
 "error.geminiParse" = "Could not parse Gemini usage.";
 "error.geminiRead" = "Could not read Gemini usage.";
 "error.geminiBrowserJS" = "Allow the browser to run JavaScript from AppleScript, then refresh.";
-"error.geminiBrowserAutomation" = "Allow Grok Bar to control the browser, then refresh.";
+"error.geminiBrowserAutomation" = "Allow QuotaBar to control the browser, then refresh.";
 
-"login.pageTitle" = "Grok Usage Bar";
+"login.pageTitle" = "QuotaBar";
 "login.pageHeading" = "You're signed in";
 "login.pageBody" = "Close this tab and return to the menu bar.";
+
+"menu.settings" = "Settings";
+"settings.autoRefresh" = "Auto Refresh";
+"settings.interval" = "Interval";
+"settings.intervalOption" = "%dm";
+"settings.providers" = "Providers";
+"settings.language" = "Language";
+"gemini.loginNotice" = "Direct connection to Google. This app never monitors or stores your account credentials.";
+"settings.website" = "Website";
+"settings.version" = "Version";
+"update.check" = "Check Updates";
+"update.checking" = "Checking…";
+"update.upToDate" = "Up to date";
+"update.install" = "Update to v%@";
+"update.installing" = "Updating…";
+"update.failed" = "Check failed";

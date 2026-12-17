@@ -1,12 +1,21 @@
 import Foundation
 
 enum L10n {
+    private static var bundle: Bundle {
+        let code = Preferences.languageCode
+        if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+           let localized = Bundle(path: path) {
+            return localized
+        }
+        return .main
+    }
+
     static var locale: Locale {
-        Locale(identifier: Locale.preferredLanguages.first ?? "zh-Hans")
+        Locale(identifier: Preferences.languageCode)
     }
 
     static func t(_ key: String) -> String {
-        Bundle.main.localizedString(forKey: key, value: key, table: nil)
+        bundle.localizedString(forKey: key, value: key, table: nil)
     }
 
     static func t(_ key: String, _ arguments: CVarArg...) -> String {
